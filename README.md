@@ -143,6 +143,7 @@ writes, and its test coverage.
 | Shopify | [docs/shopify.md](docs/shopify.md) | orders (+ order tags with read coverage) | customer dimension (tags, consent, metafields) |
 | TikTok Shop | [docs/tiktok-shop.md](docs/tiktok-shop.md) | orders (with per-line seller/platform discounts) | videos (with every tagged product + a history backfill), LIVE-shopping, creator identity, creator Marketplace profiles (category fit), affiliate order lines + sample-order creator crosswalk, sales-source split, settlement/fee data + net-sales view, listing-quality diagnostics, Fulfilled by TikTok inventory; **write-capable** `tiktok_promotions.py` for fixed-price promotions |
 | Klaviyo | [docs/klaviyo.md](docs/klaviyo.md) | — | email campaign + per-channel flow performance, segment growth, daily attributed revenue |
+| Postscript | [docs/postscript.md](docs/postscript.md) | — | SMS subscribers (no PII stored), daily new-subscriber counts, keyword trigger snapshots |
 | Flexport | [docs/flexport.md](docs/flexport.md) | — | catalog/inventory, order shipping cost, returns (newest-first head walk with a walk log), inbounds |
 | Purple Dot | [docs/purple-dot.md](docs/purple-dot.md) | — | pre-order/waitlist bookings, waitlist inventory |
 | Reacher (TikTok Shop affiliate platform) | [docs/reacher.md](docs/reacher.md) | — | creator/sample/GMV Max ad-spend history, affiliate funnel metrics; **write-capable** `reacher_sample_limits.py` for capping/clearing per-product sample auto-approval |

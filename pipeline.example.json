@@ -25,7 +25,9 @@
             {"script": "flexport_orders_sync.py", "tolerate_pause": true, "timeout_minutes": 240},
             {"script": "flexport_returns_sync.py", "tolerate_pause": true},
             {"script": "flexport_inbounds_sync.py", "tolerate_pause": true},
-            {"script": "klaviyo_sync.py"}
+            {"script": "klaviyo_sync.py"},
+            {"script": "postscript_sync.py", "args": ["--days", "3"],
+             "description": "Optional SMS subscribers + keyword snapshot. Delete the step if you do not use Postscript."}
           ]
         },
         {
