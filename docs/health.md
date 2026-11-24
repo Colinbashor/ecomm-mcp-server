@@ -118,6 +118,11 @@ timestamp; one without a UTC offset is read as UTC, which is what
 `sync_log.started_at` holds. A bare date under an hour limit is reported as an
 ERROR rather than guessed at.
 
+**Seasonal feeds.** A writer that is deliberately idle out of season would
+read ERROR all winter. A `FreshnessSpec` built in Python can take
+`expected_on`, a callable `date -> bool`; the spec is skipped on any day it
+returns False. It is not loadable from `health.json`.
+
 ### Unconfigured connectors stay quiet
 
 Every connector here is optional, so the built-in lists name all of them. With

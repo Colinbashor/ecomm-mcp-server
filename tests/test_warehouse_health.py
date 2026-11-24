@@ -77,6 +77,16 @@ class FreshnessTests(_Conn):
         issues = wh.check_freshness(self.conn, date(2026, 7, 28), spec)
         self.assertIn("query failed", issues[0].message)
 
+    def test_out_of_season_spec_is_skipped_in_season_is_checked(self) -> None:
+        self.conn.execute("INSERT INTO feed VALUES ('2026-01-01')")
+        spec = (wh.FreshnessSpec(
+            "seasonal", "SELECT MAX(day) FROM feed", 2,
+            expected_on=lambda d: d.month in (9, 10)),)
+        self.assertEqual(
+            wh.check_freshness(self.conn, date(2026, 12, 1), spec), [])
+        self.assertEqual(len(wh.check_freshness(
+            self.conn, date(2026, 10, 1), spec)), 1)
+
     def test_unseen_platform_spec_is_skipped_only_when_asked(self) -> None:
         spec = (wh.FreshnessSpec("t", "SELECT MAX(day) FROM feed", 2,
                                  platform="google"),)

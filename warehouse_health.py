@@ -70,7 +70,7 @@ import sys
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from warehouse import db
@@ -140,6 +140,10 @@ class FreshnessSpec:
     # limit, all of the next. `sql` must then return a timestamp, not a date;
     # one without a UTC offset is read as UTC (what db.now() writes).
     max_age_hours: float | None = None
+    # Seasonal feeds: a writer that is deliberately idle out of season reads
+    # ERROR all off-season on a plain age check. When set, the spec is skipped
+    # on any day this returns False. Python-only (not loadable from JSON).
+    expected_on: Callable[[date], bool] | None = None
 
     def __post_init__(self):
         if (self.max_age_days is None) == (self.max_age_hours is None):
@@ -706,6 +710,8 @@ def check_freshness(
     issues: list[Issue] = []
     for spec in specs:
         if not _active(spec.platform, seen):
+            continue
+        if spec.expected_on is not None and not spec.expected_on(today):
             continue
         check = f"freshness:{spec.name}"
         try:
