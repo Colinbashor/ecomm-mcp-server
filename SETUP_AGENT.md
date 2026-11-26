@@ -246,3 +246,5 @@ continue from the first phase that isn't done.
 | Team / network sharing | `SHARING.md` |
 | Every environment variable, with comments | `.env.example` |
 | Data-correctness rules (why a number can look wrong) | `AGENTS.md` → The data rules |
+| How an assistant should query and interpret the data once it is running | `docs/agent-guide.md` |
+| Which table holds what | `docs/data-dictionary.md` |

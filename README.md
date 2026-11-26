@@ -21,6 +21,21 @@ every query goes through a `mode=ro` SQLite connection. (On startup it does call
 `db.init_db()`, which creates any missing core tables and switches the file to WAL mode,
 so pointing it at a fresh path yields an empty-but-valid warehouse rather than an error.)
 
+## For AI agents
+
+If you are an AI assistant working with this repo, start with the page that matches your task.
+
+| Task | Page |
+|---|---|
+| Answer a question from the warehouse | [docs/agent-guide.md](docs/agent-guide.md) |
+| Find which table holds something | [docs/data-dictionary.md](docs/data-dictionary.md) |
+| Change code or add a connector | [AGENTS.md](AGENTS.md) |
+| Set it up for someone | [SETUP_AGENT.md](SETUP_AGENT.md) |
+| Change or add documentation | [docs/maintaining-docs.md](docs/maintaining-docs.md) |
+
+Whatever you change, document it in the same commit, in the page that owns the subject:
+[docs/maintaining-docs.md](docs/maintaining-docs.md) says which page that is.
+
 ## Requirements
 
 - Python 3.11 or newer
@@ -390,6 +405,11 @@ Hermetic — no network access, no `warehouse.db` required — and a full run ta
 | `tests/test_warehouse_health.py` | DEGRADED inside the escalation clock and ERROR past it, per-platform staleness, stopped and vanished platforms, zero-row streaks, owner-softened freshness and its cap, snapshot/series gaps, `only_seen_platforms`, `disable`, config validation, ERROR-only exit code, and that every default freshness table is one this repo creates |
 | `tests/test_health_alerts.py` | Change-only delivery over a persisted `health_state`: the same state twice sends once, new/recovered/recurring each send exactly once, escalations send once, the digest repeats standing ERROR and DEGRADED once on its weekday, dry-run records nothing, and state is written before the push |
 | `tests/test_notify.py` | Chat-markdown/HTML rendering, per-`dest` target resolution, that a missing/unconfigured/failing target is skipped rather than raised, that `send(dest=...)`'s email target calls `send_email()` (so it shares the same retry behavior rather than a separate weaker path), `_smtp_config()` reading `SMTP_*` from the environment at call time, and `send_email()`'s own retry-then-report-failure behavior for a standalone HTML report send |
+| `tests/test_env_check.py` | `env_check.py` never prints a value (unknown keys are listed by name only), classifies each key as `set` / `empty` / `suspect` / `missing`, filters by platform word and `--set-only`, copes with no `.env` at all, and parses the real `.env.example` into per-platform blocks |
+| `tests/test_net.py` | `warehouse/net.py`: what counts as transient (network drops, timeouts, a reset wrapped inside a client library's exception, Google server errors by name) versus permanent, `retry_call()` bounds, and `request()` retrying transport errors and transient statuses, honouring a capped `Retry-After`, returning a permanent status for the caller to judge, and always setting a timeout |
+| `tests/test_net_wiring.py` | Connectors that call out through `warehouse.net` (the Google Ads structure sync, TikTok finance) ride out one connection reset, while a real error still fails the grain |
+| `tests/test_order_refresh.py` | Both order connectors re-read orders that change after creation: Shopify's second pass for orders updated since the window start but created before it (refunds, cancellations, voids), and Amazon's re-read by id, in chunks of 50, of stored orders that are still open |
+| `tests/test_repo_conventions.py` | AGENTS.md conventions enforced statically across the root scripts and `warehouse/`: every `INSERT` names its columns, and the warehouse database is never opened without a busy timeout |
 
 Every standalone sync/import script under [Connectors, by platform](#connectors-by-platform)
 above has its own `tests/test_<script>.py` — schema creation, row-shaping, and its own API's

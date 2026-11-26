@@ -377,7 +377,13 @@ incomplete window recorded rather than hidden, a re-run with the same
 `tests/test_amazon_awd.py`, `tests/test_amazon_returns_sync.py`,
 `tests/test_amazon_rank_sync.py`, `tests/test_amazon_fees_sync.py`,
 `tests/test_amazon_economics_sync.py`, `tests/test_amazon_traffic_sync.py`,
-`tests/test_amazon_listing_quality_sync.py`, `tests/test_voc_import.py`
+`tests/test_amazon_listing_quality_sync.py`,
+`tests/test_amazon_listing_quality_fixes.py` (the material parser, the SKU
+join with suffix stripping and archived duplicates ignored, the priority
+ranking and fixability labels, a blank rather than zero conversion rate, and
+the dry-run default), `tests/test_voc_import.py`, and
+`tests/test_order_refresh.py` (retail orders still open are re-read by id; the
+Shopify half is listed in [shopify.md](shopify.md#tests))
 
 ### Listing-quality triage and the material fix
 

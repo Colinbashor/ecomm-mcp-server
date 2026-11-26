@@ -14,9 +14,34 @@ If you only read one thing: **an empty result and a broken pull look identical,
 and so do a partial period and a genuinely bad week.** Most rules here exist to
 tell those apart.
 
-**Setting this up for someone rather than changing the code?** Follow
-[SETUP_AGENT.md](SETUP_AGENT.md) instead — it covers the secrets rules, the
-setup phases and the checks for each.
+## Which guide do you need?
+
+| You are... | Read |
+|---|---|
+| Answering a question from the data (you have the MCP tools or a shell) | [docs/agent-guide.md](docs/agent-guide.md) |
+| Looking for which table holds something | [docs/data-dictionary.md](docs/data-dictionary.md) |
+| Changing code or adding a connector | this file, then the platform's `docs/<platform>.md` |
+| Setting this up for someone for the first time | [SETUP_AGENT.md](SETUP_AGENT.md): the secrets rules, the setup phases and the checks for each |
+| Changing or adding documentation | [docs/maintaining-docs.md](docs/maintaining-docs.md) |
+
+## The documentation rule
+
+**Every change you make is documented where the next agent will look for it, in the same
+commit.** That covers code, flags, environment variables, tables and columns, behaviour, and
+anything you learned that is not obvious from the code, including a trap you found without
+changing a line. The place is the page that owns the subject:
+
+- a platform's behaviour, setup, usage, tables, traps and tests: `docs/<platform>.md`
+- a table or view: its row in [docs/data-dictionary.md](docs/data-dictionary.md)
+- a cross-cutting rule or the MCP server's behaviour: this file
+- an environment variable: `.env.example`, and the platform page's Setup section
+- an MCP tool: README, [docs/agent-guide.md](docs/agent-guide.md) and the MCP section below
+- the README stays an index: add a row, do not grow its body
+
+[docs/maintaining-docs.md](docs/maintaining-docs.md) has the full checklist by kind of change,
+the page template, and the commands that catch the usual omissions. Mark every claim you add
+as *verified on YYYY-MM-DD* or *assumed*. A change without its documentation is unfinished, so say
+in your commit message which docs you updated, or why none needed it.
 
 ---
 
@@ -59,6 +84,9 @@ docs/<platform>.md     per-platform setup + traps  <- READ BEFORE EDITING
 docs/operations.md     notify.py, backup_db.py, offsite_backup.py, disk_probe.py,
                        bq_mirror_sync.py (non-connector utilities)
 docs/health.md         pipeline_runner, warehouse_health, health_alerts, scheduling
+docs/agent-guide.md    how an assistant queries the warehouse and reports on it
+docs/data-dictionary.md  every table/view: writer script, key, time column, page
+docs/maintaining-docs.md  the docs-update procedure: checklist by change, page template
 tests/                 hermetic; no network, no database file
 ```
 
@@ -244,7 +272,8 @@ Sheets / Apps Script write tools (`register_write_tools`), registered only
 when `WAREHOUSE_MCP_ENABLE_WRITES` is exactly `1` at startup — keep that gate
 exact-match, keep `google_sheets_script` imported lazily inside it, and keep
 the write tools annotated `destructiveHint=True`
-(`tests/test_server_write_tools.py` pins all three).
+(`tests/test_server_write_tools.py` pins all three). For how an assistant should call and
+interpret these tools, see [docs/agent-guide.md](docs/agent-guide.md).
 
 Security properties, all deliberate — **do not weaken these without saying so
 explicitly in the commit message**:
@@ -304,7 +333,10 @@ Follow an existing standalone sync; they share a shape.
    commonest real failure, and one more attempt nearly always gets through.
 6. Write `docs/<platform>.md`: auth steps, retention floor, pagination style,
    rate limits, and every trap you hit. **This is a deliverable, not an
-   afterthought** — the next agent has none of your context.
+   afterthought** — the next agent has none of your context. Then add the
+   tables to [docs/data-dictionary.md](docs/data-dictionary.md), a row to
+   README's platform table, and the env vars to `.env.example`. The full list
+   is in [docs/maintaining-docs.md](docs/maintaining-docs.md).
 7. Add hermetic tests. Parsing, filtering and unit conversion are all testable
    against fixtures with no network.
 
@@ -322,6 +354,14 @@ Follow an existing standalone sync; they share a shape.
   `if __name__ == "__main__":`, behind `--execute`, so `pytest`, an import or
   an agent peeking at the file can never fire it.
   `tests/test_no_import_time_writes.py` enforces this statically.
+- **Document as you go.** Follow [The documentation rule](#the-documentation-rule):
+  before you finish, run the checks in
+  [docs/maintaining-docs.md](docs/maintaining-docs.md) that match your change.
+- **Some conventions are enforced by tests, and should stay that way.**
+  `tests/test_repo_conventions.py` fails on a positional `INSERT` and on opening
+  the warehouse database without a busy timeout; `tests/test_no_import_time_writes.py`
+  covers the import-time rule. If you add a convention you expect to survive,
+  pin it the same way.
 - **Never commit credentials.** `.env` is gitignored; `.env.example` carries key
   names only. CI runs gitleaks over full history and blocks credential-shaped
   paths.

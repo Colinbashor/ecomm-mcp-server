@@ -208,6 +208,11 @@ are unchanged.
   `customAttributes`), replace semantics, measured zeros vs no coverage row,
   case-insensitive matching, the shared-name union, named-column inserts on a
   scrambled table, and an end-to-end `sync()` run.
+- `tests/test_order_refresh.py` covers the second pass that re-reads orders
+  *updated* since the window start but *created* before it: the cutoff is the
+  window start capped at the lookback, the pass excludes what the created pass
+  already read, and a refund on an older order lands. It also covers the
+  Amazon retail-order re-read ([amazon-seller.md](amazon-seller.md#tests)).
 - `tests/test_shopify_customers_sync.py` covers schema, the no-PII
   guarantees, JSONL parsing and batching, `record_flag_changes()`, storage,
   env/scope checks, and the bulk submit/poll flow (including finding our own

@@ -57,3 +57,13 @@ python postscript_sync.py --with-updates     # weekly: also catch opt-outs
 Each grain logs its own `sync_log` platform: `postscript_keywords`,
 `postscript_subscribers`. `ok` = rows written, `degraded` = empty pull,
 `error` = raised. The exit code is 1 if any grain logged `error`.
+
+## Tests
+
+`tests/test_postscript_sync.py` is hermetic (no network, in-memory database). It
+covers: `ensure_schema()` being idempotent; a missing `POSTSCRIPT_SECRET_KEY`
+exiting; a bad `POSTSCRIPT_MAX_PAGES` falling back to the default; the row shape
+and that no email or phone is stored; the legacy-id fallback; cursor following
+that stops on a missing cursor, never on a short page; the guard against an
+ignored filter; the daily rebuild; an empty pull logging `degraded`; and a
+keyword failure not blocking the subscriber grain.
