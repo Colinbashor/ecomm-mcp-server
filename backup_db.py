@@ -15,8 +15,10 @@ directory, so a botched project-folder operation — e.g. `git clean`, a bad
 `rm -rf` — can't take the backups down with it), named
 warehouse-YYYY-MM-DD.db, keeping the newest KEEP copies. This is same-disk
 only: it protects against corruption or an accidental delete, NOT against
-disk loss. If you need an offsite copy, add a step that uploads the rotated
-file somewhere else (cloud storage, another machine) after this script runs.
+disk loss. For an offsite copy, run offsite_backup.py, which uploads the newest
+verified weekly zip to a cloud bucket (see docs/operations.md). The zip note
+format compressed_copy() logs is read by warehouse_health.check_backup_zip:
+keep them in step.
 
 Set WAREHOUSE_BACKUP_DIR / WAREHOUSE_BACKUP_KEEP in .env to change the
 destination or retention count.
