@@ -42,6 +42,7 @@ merchant_center_labels_export.py, gmc_promotions_sync.py, meta_catalog_labels_sy
                        WRITE-capable feed sheets / catalog labels; dry-run unless --execute
 google_sheets_script.py  Sheets/Apps Script writes behind the opt-in MCP tools
 backup_db.py           rotating, verified local backups of warehouse.db
+offsite_backup.py      optional: weekly zip (+ extra DBs) to a no-overwrite GCS bucket
 pipeline_runner.py     runs the scheduled steps from pipeline.json (template:
                        pipeline.example.json): waves, per-step tree-kill timeouts
 warehouse_health.py    read-only ERROR / DEGRADED / WARN checks (config: health.json)
@@ -55,7 +56,8 @@ serve_mcp.bat          Windows keep-alive loop for the team --http server
 SHARING.md             team/HTTP setup: token, HostGuard, certs, mcp-remote
 *_auth.py              one-time OAuth helpers (google, google_sheets, amazon, tiktok, klaviyo)
 docs/<platform>.md     per-platform setup + traps  <- READ BEFORE EDITING
-docs/operations.md     notify.py, backup_db.py, bq_mirror_sync.py (non-connector utilities)
+docs/operations.md     notify.py, backup_db.py, offsite_backup.py, disk_probe.py,
+                       bq_mirror_sync.py (non-connector utilities)
 docs/health.md         pipeline_runner, warehouse_health, health_alerts, scheduling
 tests/                 hermetic; no network, no database file
 ```
@@ -315,6 +317,11 @@ Follow an existing standalone sync; they share a shape.
 - **Measure; do not assume.** When a number looks wrong, query the database and
   compare against the platform's own UI before changing code. Many "bugs" here
   turn out to be real definitional differences worth documenting instead.
+- **No root script writes at import time.** Anything that posts, mutates or
+  inserts against a platform lives in a function reached from
+  `if __name__ == "__main__":`, behind `--execute`, so `pytest`, an import or
+  an agent peeking at the file can never fire it.
+  `tests/test_no_import_time_writes.py` enforces this statically.
 - **Never commit credentials.** `.env` is gitignored; `.env.example` carries key
   names only. CI runs gitleaks over full history and blocks credential-shaped
   paths.

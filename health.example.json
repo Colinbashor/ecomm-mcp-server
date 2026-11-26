@@ -24,6 +24,9 @@
     "google_ads": ["2025-12-25"]
   },
   "scheduled_jobs": [
+    {"platform": "daily_pipeline", "max_age_days": 1,
+     "expected_statuses": ["ok", "success", "degraded", "error"],
+     "description": "pipeline_runner.py's own run row, freshness only: catches a runner that died or was killed and wrote nothing. A failed step is already reported under its own platform."},
     {"platform": "weekly_replen", "max_age_days": 8,
      "expected_statuses": ["ok", "degraded"],
      "blocked_prefix": "[BLOCKED] ", "blocked_escalate_days": 3,

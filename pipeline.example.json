@@ -65,6 +65,10 @@
         [
           {"script": "tiktok_affiliate_sync.py", "args": ["orders", "--days", "60"],
            "tolerate_pause": true, "timeout_minutes": 120}
+        ],
+        [
+          {"script": "offsite_backup.py", "timeout_minutes": 180,
+           "description": "Copies the newest verified weekly backup zip off this machine. Schedule the weekly pipeline after the zip day (WAREHOUSE_BACKUP_ZIP_WEEKDAY). Skips cleanly while OFFSITE_BACKUP_BUCKET is unset."}
         ]
       ]
     }

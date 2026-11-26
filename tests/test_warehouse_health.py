@@ -709,6 +709,113 @@ class ScheduledJobTests(_Conn):
     def test_health_alerts_is_watched_by_default(self) -> None:
         self.assertIn("health_alerts", wh.DEFAULT_STATUS_PLATFORMS)
 
+    def test_pipeline_row_is_freshness_only(self) -> None:
+        """The docs/health.md and health.example.json recipe: a failed step is
+        already reported under its own platform, so the run row is judged on
+        age alone. A runner that wrote nothing at all is what it catches."""
+        spec = wh.parse_config({"scheduled_jobs": [
+            {"platform": "daily_pipeline", "max_age_days": 1,
+             "expected_statuses": ["ok", "success", "degraded", "error"]},
+        ]}).scheduled_jobs
+        _log(self.conn, [("daily_pipeline", "2026-07-28T11:35:01+00:00",
+                          "2026-07-28T14:14:59+00:00", 0, "error",
+                          "some_step.py exit 1")])
+        self.assertEqual(wh.check_scheduled_jobs(
+            self.conn, date(2026, 7, 29), spec), [])
+        issues = wh.check_scheduled_jobs(self.conn, date(2026, 7, 30), spec)
+        self.assertEqual([i.severity for i in issues], [wh.ERROR])
+        self.assertIn("no run in 2 days", issues[0].message)
+
+    def test_example_config_watches_the_daily_pipeline(self) -> None:
+        cfg = wh.load_config(wh.HERE / "health.example.json")
+        specs = {s.platform: s for s in cfg.scheduled_jobs}
+        self.assertIn("error", specs["daily_pipeline"].expected_statuses)
+
+
+class BackupTests(_Conn):
+    """The nightly backup's tolerance and the weekly zip check.
+
+    A reboot can stop the nightly copies for days, and the weekly zip with
+    them. Once the nightlies resume, the warehouse_backup row reads green
+    again while the newest zip -- the copy small enough to move off the
+    machine -- stays weeks old with nothing watching it.
+    """
+
+    def _backup(self, day: str, note: str = "", status: str = "ok") -> None:
+        msg = (f"65.20 GB -> warehouse-{day}.db (2 kept, 183.1 GB free"
+               + (f"; {note}" if note else "") + ")")
+        _log(self.conn, [("warehouse_backup", f"{day}T11:00:02+00:00",
+                          f"{day}T12:02:15+00:00", 1, status, msg)])
+
+    def test_one_missed_night_is_red_the_morning_after_next(self) -> None:
+        self._backup("2026-11-18")
+        platforms = {"warehouse_backup":
+                     wh.DEFAULT_STATUS_PLATFORMS["warehouse_backup"]}
+        self.assertEqual(wh.check_recent_statuses(
+            self.conn, date(2026, 11, 19), platforms), [])
+        issues = wh.check_recent_statuses(
+            self.conn, date(2026, 11, 20), platforms)
+        self.assertEqual([i.severity for i in issues], [wh.ERROR])
+
+    def test_a_stale_zip_behind_green_nightlies_is_red(self) -> None:
+        self._backup("2026-11-15", "weekly zip warehouse-2026-11-15.db.zip (16.00 GB)")
+        self._backup("2026-11-24")
+        self._backup("2026-11-25")
+        issues = wh.check_backup_zip(self.conn, date(2026, 11, 25))
+        self.assertEqual([i.severity for i in issues], [wh.ERROR])
+        self.assertIn("10 days old", issues[0].message)
+
+    def test_a_normal_week_is_silent_and_a_skipped_zip_day_is_red(self) -> None:
+        self._backup("2026-11-15", "weekly zip warehouse-2026-11-15.db.zip (16.00 GB)")
+        self.assertEqual(wh.check_backup_zip(self.conn, date(2026, 11, 22)), [])
+        self.assertEqual(len(wh.check_backup_zip(self.conn, date(2026, 11, 23))), 1)
+
+    def test_a_failed_zip_does_not_count(self) -> None:
+        self._backup("2026-11-15", "weekly zip warehouse-2026-11-15.db.zip (16.00 GB)")
+        self._backup("2026-11-22", "weekly zip FAILED: OSError: disk full", "degraded")
+        issues = wh.check_backup_zip(self.conn, date(2026, 11, 23))
+        self.assertIn("(2026-11-15;", issues[0].message)
+
+    def test_a_first_zip_that_failed_is_red(self) -> None:
+        self._backup("2026-11-22", "weekly zip FAILED: OSError: disk full", "degraded")
+        issues = wh.check_backup_zip(self.conn, date(2026, 11, 22))
+        self.assertEqual([i.severity for i in issues], [wh.ERROR])
+        self.assertIn("never recorded a verified one", issues[0].message)
+
+    def test_a_zip_whose_rotation_failed_still_counts(self) -> None:
+        """It verified; only the OLD zip could not be removed."""
+        self._backup("2026-11-22", "weekly zip warehouse-2026-11-22.db.zip (16.00 GB); "
+                     "zip rotation FAILED: could not remove x", "degraded")
+        self.assertEqual(wh.check_backup_zip(self.conn, date(2026, 11, 23)), [])
+
+    def test_silent_when_zips_were_never_used(self) -> None:
+        self.assertEqual(wh.check_backup_zip(self.conn, date(2026, 11, 25)), [])
+        self._backup("2026-11-24")
+        self.assertEqual(wh.check_backup_zip(self.conn, date(2026, 11, 25)), [])
+
+    def test_collect_issues_runs_it_and_disable_drops_it(self) -> None:
+        self._backup("2026-11-01", "weekly zip warehouse-2026-11-01.db.zip (16.00 GB)")
+        self._backup("2026-11-25")
+        bare = {"status_platforms": {}, "freshness": [], "volume": [],
+                "snapshot_tables": [], "date_series": []}
+        now = datetime(2026, 11, 25, 9)
+        checks = [i.check for i in wh.collect_issues(
+            self.conn, now, wh.parse_config(bare))]
+        self.assertIn("backup_zip", checks)
+        checks = [i.check for i in wh.collect_issues(
+            self.conn, now, wh.parse_config({**bare, "disable": ["backup_zip"]}))]
+        self.assertNotIn("backup_zip", checks)
+
+    def test_note_format_matches_backup_db(self) -> None:
+        """The check reads backup_db.compressed_copy's message text; if that
+        wording changes, this must change with it."""
+        import inspect
+
+        import backup_db
+        src = inspect.getsource(backup_db.compressed_copy)
+        self.assertIn('f"weekly zip {final.name}', src)
+        self.assertIn('f"weekly zip FAILED:', src)
+
 
 class ExitCodeTests(unittest.TestCase):
     def test_only_error_returns_nonzero(self) -> None:

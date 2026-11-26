@@ -219,8 +219,10 @@ Write the person a short summary:
   it"), `pipeline.json`.
 - What runs when (the schedule), and how to check health:
   `python warehouse_health.py`, or ask Claude when each platform last synced.
-- Backups: `backup_db.py` keeps local copies, and they should also copy
-  `warehouse.db` off the machine now and then.
+- Backups: `backup_db.py` keeps local copies on the same machine. They should
+  also keep a copy off it: `offsite_backup.py` does that weekly to a Google
+  Cloud Storage bucket (docs/operations.md), or copy `warehouse.db` somewhere
+  else by hand now and then.
 - Anything left undone: pending approvals, platforms deferred, warnings.
 - Three or four example questions they can ask, matched to their platforms.
   For example: "What was ROAS by platform last week?", "Top 10 products by

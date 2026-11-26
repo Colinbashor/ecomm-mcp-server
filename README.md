@@ -152,9 +152,11 @@ writes, and its test coverage.
 | Factory production tracking | [docs/factory-production.md](docs/factory-production.md) | — | manual-drop vendor spreadsheets, header-matched into one table |
 | Google Sheets / Apps Script (opt-in MCP **write** tools, not a connector) | [docs/google-sheets.md](docs/google-sheets.md) | — | add tabs, write values, checkboxes; create/push/deploy a bound Apps Script web app — registered only with `WAREHOUSE_MCP_ENABLE_WRITES=1` |
 
-Three more standalone utilities aren't connectors at all — no platform
+A few more standalone utilities aren't connectors at all — no platform
 credentials, no data pulled from any platform: pushing a "sync finished"
-notification to Slack/Chat/email, rotating local backups of `warehouse.db`, and
+notification to Slack/Chat/email, rotating local backups of `warehouse.db`,
+`offsite_backup.py`, which copies the weekly backup zip to a Google Cloud
+Storage bucket that never lets a copy be overwritten, and
 `bq_mirror_sync.py`, which mirrors warehouse tables into a BigQuery dataset on
 a schedule (full replace or a self-healing trailing-days window, verified by
 row counts; optional `google-cloud-bigquery` dependency). See

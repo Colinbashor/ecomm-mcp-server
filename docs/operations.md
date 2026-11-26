@@ -1,7 +1,8 @@
 # Operations
 
-Three standalone utilities that aren't connectors — no platform credentials,
-no data pulled from any platform. All are optional. The scheduled pipeline,
+Standalone utilities that aren't connectors — no platform credentials, no
+data pulled from any platform: notifications, local backups and their offsite
+copy, a disk-space probe, and a BigQuery mirror. All are optional. The scheduled pipeline,
 health checks and change-only alerts (`pipeline_runner.py`,
 `warehouse_health.py`, `health_alerts.py`) have their own page:
 [health.md](health.md).
@@ -220,6 +221,113 @@ partial that will not delete cannot cost the row (the next run sweeps it). If
 the row itself cannot be written — the database is locked or its disk is full
 — the reason goes to stderr and the script exits non-zero even when the copy
 succeeded, because the exit code is then the only signal left.
+
+## Offsite copy — `offsite_backup.py`
+
+`backup_db.py` keeps its copies on the same machine as the database, usually
+the same disk. A dead disk, a stolen laptop or ransomware takes all of them at
+once — and with them the history of every snapshot-only table (inventory,
+rank, price), which no API will ever re-pull. `offsite_backup.py` copies the
+newest **verified** weekly zip to a Google Cloud Storage bucket, plus any other
+SQLite files you list. A BigQuery mirror is not a substitute: it is refreshed
+over trailing windows for querying, and nothing here rebuilds SQLite from it.
+
+```bash
+python offsite_backup.py --dry-run      # what it would copy; changes nothing
+python offsite_backup.py                # copy what is missing
+python offsite_backup.py --skip-extras  # only the warehouse zip
+```
+
+It copies the zip `backup_db.py` already wrote, so turn weekly zips on first
+(`WAREHOUSE_BACKUP_ZIPS=1` or more) and run this after the zip day — weekly is
+enough, and a rerun on any day just reports "already offsite". Unset
+`OFFSITE_BACKUP_BUCKET` and it prints `skipped` and exits 0 without a row,
+like a connector without credentials.
+
+**What makes it safe to leave unattended:**
+
+- **Never overwrites.** Uploads use `ifGenerationMatch=0`. An object that
+  already exists with the same size and CRC32C is "already offsite"; one that
+  exists but differs is an `error` and is left alone.
+- **Verified twice.** The resumable upload checks the CRC32C of what it sent,
+  then the stored object's size and CRC32C are read back and compared with a
+  CRC32C computed separately from the local file.
+- **Deletes nothing.** Expiry is the bucket's job (lifecycle rules), and a
+  retention policy keeps even this machine's own credential from deleting or
+  overwriting a copy for N days — the protection against ransomware or a bad
+  script on the box.
+- **Extras are consistent snapshots.** Each `OFFSITE_BACKUP_EXTRA_DBS` file is
+  copied with `VACUUM INTO` (one read snapshot, safe beside writers), zipped
+  and CRC-checked with `backup_db.py`'s own helpers in
+  `<backup dir>/offsite-staging/`, leaving room on that disk for the next
+  nightly backup. It is re-copied when its modification time changes, or when
+  its newest offsite copy is older than `OFFSITE_BACKUP_REFRESH_DAYS`, so a
+  lifecycle rule can never expire the only copy of a file that stopped
+  changing.
+
+### Setup
+
+1. Create the bucket once (names are global; pick your own):
+
+   ```bash
+   gcloud storage buckets create gs://<your-bucket> --project=<your-project> \
+     --location=<region> --default-storage-class=NEARLINE \
+     --uniform-bucket-level-access --public-access-prevention \
+     --retention-period=30d
+   ```
+
+   Then add lifecycle rules that delete old copies, per prefix: for example
+   45 days for `warehouse/`, and for each extra's `<label>/` prefix something
+   comfortably above `OFFSITE_BACKUP_REFRESH_DAYS` (default 60, so 100).
+   Nearline suits a copy you hope never to read: cheap to store, about
+   $0.01/GB to read back.
+2. Give the machine's service account **only** `roles/storage.objectCreator`
+   and `roles/storage.objectViewer` on that bucket — create and read, never
+   delete. Point `OFFSITE_BACKUP_SA_KEY_PATH` at its key file. Without it the
+   script uses Application Default Credentials and warns, because user ADC
+   expires and a copy that silently stops is exactly the failure this exists
+   for.
+3. `pip install google-auth google-resumable-media google-crc32c` (all in
+   `requirements.txt`), then `python offsite_backup.py --dry-run`.
+4. Schedule it weekly, after the zip day: `pipeline.example.json`'s `weekly`
+   pipeline has a step.
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `OFFSITE_BACKUP_BUCKET` | bucket name, without `gs://`. Unset = skipped | — |
+| `OFFSITE_BACKUP_SA_KEY_PATH` | service-account key file, loaded directly | ADC, with a warning |
+| `OFFSITE_BACKUP_EXTRA_DBS` | other SQLite files to copy: comma-separated `label=path` (relative paths are from the repo directory; `warehouse` is reserved). A malformed entry is an `error`, not a silent skip | none |
+| `OFFSITE_BACKUP_REFRESH_DAYS` | re-copy an unchanged extra after this many days | `60` |
+
+Objects land at `warehouse/warehouse-YYYY-MM-DD.db.zip` and
+`<label>/<label>-<source mtime>-copied-<date>.db.zip`.
+
+### Restore
+
+```bash
+gcloud storage ls gs://<your-bucket>/warehouse/
+gcloud storage cp gs://<your-bucket>/warehouse/warehouse-YYYY-MM-DD.db.zip .
+```
+
+Unzip it to `warehouse-YYYY-MM-DD.db` and either point `WAREHOUSE_DB` at it, or
+stop every writer and copy it over `warehouse.db`. An extra database restores
+the same way from its `<label>/` prefix. Try a restore once before you need
+one: a backup nobody has restored is an assumption.
+
+### Outcomes and `sync_log`
+
+One row per run (platform `offsite_backup`, `rows_written` 0), not written on
+`--dry-run`. Each item is attempted even when an earlier one failed.
+
+| Outcome | `status` | Exit |
+|---|---|---|
+| every item already offsite or uploaded and verified | `ok` | 0 |
+| any item failed: no verified zip yet, a different object already at the name, a read-back mismatch, a missing extra file, not enough disk to stage | `error`, message names each item | 1 |
+| no credentials, or a malformed `OFFSITE_BACKUP_EXTRA_DBS` | `error` (`FAILED before copying: ...`) | 1 |
+| another run holds the stage lock | `error` (`refusing to start: ...`) | 1 |
+
+`warehouse_health.py` watches `offsite_backup` by default once it has logged
+(8 days between runs), and stays quiet on installs that never run it.
 
 ## Disk-space probe — `disk_probe.py`
 
@@ -445,6 +553,12 @@ the same text, cut to 480 characters, is the `sync_log` message.
   cc, retry, exhausted retries return `False`), and `send()` (skips
   unconfigured dests, never raises, one failing
   platform doesn't block others, truncation).
+- `tests/test_offsite_backup.py` — newest verified zip (partials and undated
+  names ignored), GCS-form CRC32C, the extras snapshot (a verified zip, no raw
+  copy left, refused when disk is tight), "already offsite" / never overwrite
+  / read-back verification, the refresh rule, `OFFSITE_BACKUP_EXTRA_DBS`
+  parsing, the stage lock, a skipped run without a bucket, and a row on every
+  other exit. GCS is a fake session; no network.
 - `tests/test_disk_probe.py` — the three states, env thresholds as floors,
   thresholds that follow the backup's need (and when they don't apply),
   exit 0, a row even when the probe raises.

@@ -56,3 +56,10 @@ tzdata
 # Only needed for bq_mirror_sync.py (mirroring warehouse tables into
 # BigQuery). Its tests are skipped when this is not installed.
 google-cloud-bigquery
+
+# Only needed for offsite_backup.py (copying the weekly backup zip to Google
+# Cloud Storage), alongside google-auth above. Listed explicitly:
+# google-cloud-bigquery happens to pull both in, so dropping it would
+# otherwise silently break the offsite copy.
+google-resumable-media
+google-crc32c

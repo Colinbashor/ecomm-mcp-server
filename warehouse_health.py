@@ -269,7 +269,13 @@ DEFAULT_STATUS_PLATFORMS: dict[str, int] = {
     # -- an incremental --days window on a quiet store can legitimately be empty.
     "catalog": STALE_RUN_DAYS,
     "tiktok_finance": STALE_RUN_DAYS,
-    "warehouse_backup": STALE_RUN_DAYS,
+    # backup_db.py, nightly. Tighter than a feed: with the 3-day default a
+    # backup that stops (a reboot, a full disk) reads green for two missed
+    # nights, and those nights are the only copy of every snapshot-only
+    # table. 1 day = one missed night is red the morning after next, without
+    # racing a backup that runs late against the same day's health check.
+    # Raise it in health.json if you back up less often than nightly.
+    "warehouse_backup": 1,
     # disk_probe.py: free space on the warehouse volume. Skipped until it has
     # logged once (only_seen_platforms), so installs not running it stay quiet.
     "disk_space": STALE_RUN_DAYS,
@@ -277,6 +283,9 @@ DEFAULT_STATUS_PLATFORMS: dict[str, int] = {
     # else announces anything.
     "health_alerts": STALE_RUN_DAYS,
     # weekly
+    # offsite_backup.py: the off-machine copy of the weekly zip. `error` = an
+    # item did not reach the bucket verified. A week plus a day of slack.
+    "offsite_backup": 8,
     "amazon_sqp": 9,
     # amazon_listing_quality_sync.py, run weekly: a week plus slack.
     "amazon_listing_quality": 9,
@@ -1073,6 +1082,61 @@ def check_scheduled_jobs(
     return issues
 
 
+# --- the weekly compressed backup -----------------------------------------
+# backup_db.py's weekly zip (WAREHOUSE_BACKUP_ZIPS >= 1) is the copy small
+# enough to move off the machine, and the warehouse_backup status check cannot
+# see it: a skipped zip day leaves no row of its own, and once the nightly
+# copies run again the backup row reads green while the newest zip stays
+# weeks old. 7 days: the zip is written on one weekday, so a skipped or failed
+# zip day reads 8 days old the morning after.
+BACKUP_ZIP_MAX_AGE_DAYS = 7
+_ZIP_OK_LIKE = "%weekly zip warehouse-%"   # backup_db.compressed_copy's success note
+_ZIP_FAILED_LIKE = "%weekly zip FAILED%"   # ...and its failure note
+
+
+def check_backup_zip(
+    conn: sqlite3.Connection,
+    today: date,
+    max_age_days: int = BACKUP_ZIP_MAX_AGE_DAYS,
+) -> list[Issue]:
+    """ERROR when the newest VERIFIED weekly zip is older than a week.
+
+    Read from the backup's own sync_log message, which names the zip only
+    when it verified ("weekly zip warehouse-YYYY-MM-DD.db.zip (16.00 GB)"); a
+    zip whose ROTATION failed still verified, so it counts. Silent until a
+    zip note (success or failure) has appeared at least once, so an install
+    that never turned zips on stays quiet. If you turn zips off later, add
+    "backup_zip" to `disable`.
+    """
+    check = "backup_zip"
+    tried = conn.execute(
+        "SELECT 1 FROM sync_log WHERE platform='warehouse_backup' "
+        "AND (message LIKE ? OR message LIKE ?) LIMIT 1",
+        (_ZIP_OK_LIKE, _ZIP_FAILED_LIKE),
+    ).fetchone()
+    if tried is None:
+        return []
+    row = conn.execute(
+        "SELECT started_at FROM sync_log WHERE platform='warehouse_backup' "
+        "AND message LIKE ? AND message NOT LIKE ? "
+        "ORDER BY started_at DESC, id DESC LIMIT 1",
+        (_ZIP_OK_LIKE, _ZIP_FAILED_LIKE),
+    ).fetchone()
+    seen = _date_value(row[0]) if row else None
+    if seen is None:
+        return [Issue(
+            ERROR, check,
+            "weekly zips are in use but backup_db.py has never recorded a "
+            "verified one")]
+    age = (today - seen).days
+    if age > max_age_days:
+        return [Issue(
+            ERROR, check,
+            f"newest verified weekly zip is {age} days old ({seen.isoformat()}; "
+            f"limit {max_age_days}d) - a zip day was skipped or its zip failed")]
+    return []
+
+
 # --- automatic zero-row streaks -------------------------------------------
 # check_volume only watches the platforms listed under "volume", and only `ok`
 # runs. So a feed nobody listed is never checked, and a run that logs a
@@ -1173,6 +1237,7 @@ def collect_issues(
     issues.extend(check_historical_date_gaps(
         conn, config.date_series, config.verified_empty_dates, seen))
     issues.extend(check_scheduled_jobs(conn, today, config.scheduled_jobs))
+    issues.extend(check_backup_zip(conn, today))
     issues = [i for i in issues if not _disabled(i.check, config.disable)]
     # Most serious first: the actionable lines must not sit below a standing
     # DEGRADED condition someone has already decided to live with.

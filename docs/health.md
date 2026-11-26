@@ -83,11 +83,16 @@ table soft forever.
 | `auto_volume:<platform>` | **any** platform, listed or not, whose last 3 runs wrote 0 rows — `ok` *or* `degraded` — when at least half of its earlier runs (60 days, 5+ runs) wrote rows. Catches a job that keeps skipping itself behind a tolerated status. Needs no config; drop one with `disable` if its rows legitimately stop for a season | DEGRADED, then ERROR past the clock |
 | `snapshot_gaps:<name>` | missing days in a current-state snapshot table over the last 21 days (days before the table's first snapshot don't count) | WARN |
 | `historical_gaps:<name>` | missing days inside a daily series, minus `verified_empty_dates` | WARN |
+| `backup_zip` | `backup_db.py`'s newest **verified** weekly zip is more than 7 days old, or zips are in use and none has ever verified. Read from the backup's own `sync_log` message. Silent until a zip has been attempted once, so an install with `WAREHOUSE_BACKUP_ZIPS=0` never sees it; add it to `disable` if you turn zips off later | ERROR |
 
 Staleness is checked **per platform**: daily feeds default to 3 days between
 runs (a weekend plus one bad morning), weekly feeds 9, monthly 40. A check that
 skipped platforms whose last run was old would go silent exactly when a feed
-died; this one reports it.
+died; this one reports it. The nightly backup (`warehouse_backup`) gets 1 day,
+not 3: its missed nights are the ones with no other copy, so one missed night
+is red the morning after next. A missed weekly zip is invisible to that check
+— the nightly row goes green again as soon as the nightlies resume — which is
+what `backup_zip` is for.
 
 **Non-daily jobs** (a weekly replenishment run, a weekdays-only report) go in
 `scheduled_jobs` instead. Each is judged on its own cadence and is either
@@ -436,12 +441,30 @@ from the runner; it only reads `sync_log` and the tables.
 
 ### Watching the pipeline itself
 
-The health defaults do not list `<pipeline>_pipeline` platforms. A pipeline
-that stops firing is still caught — every feed it runs goes stale — and a
-pipeline whose last step is `warehouse_health.py` already logs `error` whenever
-health does, so alarming on it too would repeat every ERROR twice. Add
-`"daily_pipeline": 2` to `status_platforms` if you want "the scheduler never
-fired" reported under its own name.
+The health defaults do not list `<pipeline>_pipeline` platforms, because the
+names are yours. A pipeline that stops firing is still caught — every feed it
+runs goes stale — but only feed by feed, a few days later, and never under its
+own name. A runner that died or was killed mid-run (a reboot, a scheduler's
+run-time cap) writes no run row at all, and that is worth its own line.
+
+Watch it as a **freshness-only** scheduled job: every status expected, so only
+a missing row is a finding.
+
+```json
+"scheduled_jobs": [
+  {"platform": "daily_pipeline", "max_age_days": 1,
+   "expected_statuses": ["ok", "success", "degraded", "error"],
+   "description": "Freshness only: a failed step is already reported under its own platform."},
+  {"platform": "weekly_pipeline", "max_age_days": 7,
+   "expected_statuses": ["ok", "success", "degraded", "error"]}
+]
+```
+
+Expect every status, rather than putting the pipeline in `status_platforms`.
+A failed step is already an ERROR under its own platform. And health runs
+*inside* the pipeline, before the run row is written, so it always reads the
+previous run's row: alarming on that row's status would only repeat yesterday's
+ERRORs a day late.
 
 ---
 
