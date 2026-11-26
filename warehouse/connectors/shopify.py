@@ -44,8 +44,10 @@ only if you have been recording it — start early, because it cannot be
 backfilled.
 
 Incremental syncs page the regular GraphQL API, which is fine for daily windows.
-For a multi-year backfill use the Bulk Operations API instead: one server-side
-query per month returning JSONL, rather than millions of paged requests.
+For a multi-year backfill use shopify_bulk_backfill.py instead: one Bulk
+Operations query per month returning JSONL, rather than millions of paged
+requests. It builds rows with this module's helpers, so keep its query's
+fields in step with _QUERY_TEMPLATE (a test compares them).
 
 Setup (once — Shopify killed admin-created custom apps on 2026-01-01; apps
 are now made in the Dev Dashboard and auth is the OAuth client-credentials
@@ -63,8 +65,8 @@ grant, https://shopify.dev/docs/apps/build/authentication-authorization/access-t
   static shpat_ token from a pre-2026 custom app, it's used directly.)
 
 Rate limits: GraphQL is cost-based (bucket refills per second; Plus gets 2x).
-On THROTTLED errors we wait and retry, so multi-month backfills complete
-unattended:  python run_sync.py --only shopify --start 2022-06-01 --end ...
+On THROTTLED errors we wait and retry, so a window of a few weeks completes
+unattended:  python run_sync.py --only shopify --start 2026-01-01 --end 2026-01-31
 
 Docs: https://shopify.dev/docs/api/admin-graphql/latest/queries/orders
 """

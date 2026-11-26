@@ -50,6 +50,8 @@ in your commit message which docs you updated, or why none needed it.
 ```
 run_sync.py            drives the 6 shared-table connectors (see below)
 <platform>_sync.py     standalone syncs, each owning its own tables
+shopify_bulk_backfill.py  one-off Shopify order history via Bulk Operations; writes
+                       the shared `orders` rows exactly as the connector does
 warehouse/
   db.py                connection helpers, WAL, migrations
   schema.sql           the shared core tables
@@ -93,7 +95,10 @@ tests/                 hermetic; no network, no database file
 `run_sync.py` drives `google`, `meta`, `amazon` (ads), `amazon_orders`,
 `shopify`, `tiktok` — the ones sharing `orders` and `ad_metrics`. Everything
 else is a standalone script owning its own tables, so one failure stays
-isolated.
+isolated. The one exception is `shopify_bulk_backfill.py`, a one-off history
+loader that writes the shared `orders` table (and the Shopify side tables)
+through the Shopify connector's own row helpers. Change the connector's query
+fields and its bulk query must change with them; a test fails until it does.
 
 **A connector is skipped, not failed, when its credentials are absent.** That is
 deliberate: someone running three platforms should not see errors for the nine

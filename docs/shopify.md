@@ -8,6 +8,7 @@ dimension: account state, tags, marketing-consent, and metafields.
 | Script | Type | Covers |
 |---|---|---|
 | `warehouse/connectors/shopify.py` | core, via `run_sync.py --only shopify` | orders into `orders` |
+| `shopify_bulk_backfill.py` | standalone, one-off | order **history** into the same `orders` rows and side tables as the core connector, one Bulk Operations query per month (see [Order-history backfill](#order-history-backfill)) |
 | `shopify_customers_sync.py` | standalone | current customer state + change-log of tag/state transitions over time |
 
 ## Setup
@@ -49,7 +50,10 @@ var), release a new version, and reinstall the app.
 
 ```bash
 python run_sync.py --only shopify     # core orders: today and the 7 days before it (8 calendar days, inclusive)
-python run_sync.py --only shopify --start 2026-01-01 --end 2026-01-31   # explicit window / backfill
+python run_sync.py --only shopify --start 2026-01-01 --end 2026-01-31   # explicit window (a few weeks)
+python shopify_bulk_backfill.py --status             # history backfill progress, no API calls
+python shopify_bulk_backfill.py --dry-run --months 1 # crawl + parse the newest month, write nothing
+python shopify_bulk_backfill.py                      # store's first order -> today, resumable
 python shopify_customers_sync.py --probe     # cheap scope/permission check — run this first
 python shopify_customers_sync.py --dry-run   # full crawl + parse, no customer data written
 python shopify_customers_sync.py --since 2026-01-01
@@ -86,6 +90,9 @@ the same filter as a rolling window, and is ignored when `--since` is given.
   `shopify_customer_flag_history` (customer dimension, created by
   `shopify_customers_sync.py`'s own `ensure_schema()` rather than
   `schema.sql`)
+- `shopify_bulk_backfill_state` (one row per month window the history
+  backfill asked for, created by `shopify_bulk_backfill.py` itself; see
+  [Order-history backfill](#order-history-backfill))
 
 ### What lands in `orders` (platform = `shopify`)
 
@@ -95,7 +102,8 @@ the same filter as a rolling window, and is ignored when `--since` is given.
 - **Line totals exclude shipping and tax**, so the sum will run a few
   percent below Shopify's own "total sales" figure.
 - **Only the first 50 line items** of each order are fetched
-  (`lineItems(first: 50)`). Larger orders are silently truncated.
+  (`lineItems(first: 50)`). Larger orders are silently truncated. The
+  history backfill has no such cap (bulk queries take no `first:`).
 - **No status filter.** The query filters only on `created_at`, so every
   financial status lands (paid, pending, refunded, voided, and so on),
   including cancelled orders. `status` holds `displayFinancialStatus`.
@@ -105,7 +113,8 @@ the same filter as a rolling window, and is ignored when `--since` is given.
   orders *updated* since the window start (at most 7 days back) that were
   created before it. To repair older history once, run a longer window, e.g.
   `run_sync.py --only shopify --days 90`: that re-reads every order created in
-  those 90 days with its current status.
+  those 90 days with its current status. For months or years, use
+  `shopify_bulk_backfill.py`, which does the same per month.
 - **Dates are UTC.** The window is `T00:00:00Z`–`T23:59:59Z`, and
   `order_date` is the first 10 characters of `createdAt`. That is the UTC
   calendar date, not the store's local date, so orders near midnight can land
@@ -194,8 +203,97 @@ exclude orders.
   session ids.
 
 To backfill tags for older orders, re-run the core sync over a wider window
-(`python run_sync.py --only shopify --days N`); the `orders` rows it rewrites
-are unchanged.
+(`python run_sync.py --only shopify --days N`), or for long ranges run
+`shopify_bulk_backfill.py`. Both rewrite the `orders` rows too, with each
+order's current status.
+
+## Order-history backfill
+
+`shopify_bulk_backfill.py` fills Shopify history from the store's first order
+(or `--start`) to today. The core sync pages the regular GraphQL API, which
+suits a few days. A multi-year history would be millions of rate-limited page
+requests, held in memory until the first write. The backfill submits **one
+Bulk Operations query per calendar month** instead. Shopify builds the result
+server-side, and the script downloads one JSONL file per month and upserts it.
+
+**Same rows as the core connector.** Rows are built by the connector's own
+helpers from the same fields, so a backfilled month is indistinguishable from
+one `run_sync.py` wrote: `orders` (platform `shopify`), `shopify_order_discounts`,
+`shopify_order_tags` + `shopify_order_tag_coverage`, and `shopify_order_customers`
+when the app holds `read_customers`. `tests/test_shopify_bulk_backfill.py`
+pins the bulk query's line-item fields to the connector's, and runs one set of
+orders through both paths, expecting identical rows. Two differences, both
+deliberate:
+
+- Every line item is read. Bulk queries take no `first:` argument, so the
+  core sync's 50-per-order cap doesn't apply.
+- A crawl restates each order in its month with its **current** status and
+  tags, so it doubles as a one-off repair for refunds and cancellations that
+  landed after the core sync last saw an order.
+
+| Flag | Meaning |
+|---|---|
+| `--start` / `--end` | Day range (UTC days, same bounds as the core sync). Default: the store's first order through today; `--end` is capped at today |
+| `--months N` | Crawl at most N months this run |
+| `--oldest-first` | Default is newest month first |
+| `--dry-run` | Submit, download and parse, but write nothing: no rows, no state, no `sync_log` row, and no database file if none exists. Still needs the API, so pair it with `--months 1` |
+| `--status` | Progress from the state table. No API calls |
+| `--redo` | Re-crawl every month, ignoring state (rarely what you want; see below) |
+| `--skip-scope-check` | Override the `read_all_orders` refusal below |
+
+**`read_all_orders` is checked first.** Without it the Admin API shows only
+the last 60 days, and an older month comes back **empty**, not refused. That
+would record history as "0 orders" and look like success. So the script reads
+the token's scopes from `access_scopes.json` before crawling. If the list is
+readable and lacks `read_all_orders`, it refuses any window older than 60
+days, and also refuses an auto-detected start, since that lookup can't see
+past 60 days either. If the list can't be read, it warns and continues.
+That Shopify lists `read_all_orders` there is an assumption, not measured
+here; `--skip-scope-check` overrides a refusal you know to be wrong.
+
+**Resume.** `shopify_bulk_backfill_state` records every month window that was
+**asked**, with what it returned (including 0 orders) and the fields version
+that crawled it. A window is recorded only after its rows are committed. A
+window counts as done when a recorded window covers it entirely, at the
+current fields version or newer. So:
+
+- kill it at any point and re-run: finished months are skipped;
+- the current month, recorded only up to the day it ran, is crawled again on
+  a later run instead of counting as done;
+- when the bulk query gains a field that history needs, bump
+  `BASE_FIELDS_VERSION`, and a **plain** re-run re-crawls the older months,
+  resumably. `--redo` restarts from scratch on every crash, so prefer the bump.
+
+The version comes from what the run can deliver, not a constant. The customer
+id needs `read_customers`; stamping months with the customer version before
+the scope exists would mark them done without the ids. One scope probe per run
+decides both the query and the stamp. So granting `read_customers` later makes
+the next plain run re-crawl history to fill the ids in, and nothing re-crawls
+before then.
+
+**Statuses** (`sync_log` platform `shopify_bulk_backfill`):
+
+| Status | When | Exit |
+|---|---|---|
+| `ok` | months crawled and at least one returned orders (empty months are named in the message) | 0 |
+| `degraded` | paused on an upstream fault: a 5xx or transport error outlasting retries, a bulk op Shopify failed (`INTERNAL_SERVER_ERROR`, `TIMEOUT`), or one still running after `POLL_MAX_MIN` (120) minutes. Finished months are kept. Also: every month crawled came back empty | 75 |
+| `error` | ours: credentials, `ACCESS_DENIED`, a GraphQL error, a cancelled op, a damaged export | 1 |
+
+A run with nothing left to crawl writes no `sync_log` row, since it asked
+nothing. The backfill is a one-off, so it is deliberately absent from
+`warehouse_health.py`'s cadence defaults. If you schedule it anyway, give its
+pipeline step `"tolerate_pause": true`.
+
+**Sharing the bulk slot.** This API version runs one bulk query per app at a
+time, and `shopify_customers_sync.py` uses the same app. Whichever starts
+second waits for the other's op to finish, then submits its own. Each tracks
+its own op by id, so neither mistakes the other's result for its own. A month
+can take minutes on a large store, and years of history can take hours, so
+run it detached.
+
+**Memory.** One month's export is held in memory while it is regrouped,
+because line items arrive as separate JSONL lines pointing at their order.
+Monthly windows bound that.
 
 ## Tests
 
@@ -213,6 +311,16 @@ are unchanged.
   window start capped at the lookback, the pass excludes what the created pass
   already read, and a refund on an older order lands. It also covers the
   Amazon retail-order re-read ([amazon-seller.md](amazon-seller.md#tests)).
+- `tests/test_shopify_bulk_backfill.py` covers the history backfill: the
+  bulk query's fields against the connector's, identical rows from the bulk
+  parse and from `sync()` for the same orders, JSONL regrouping (customer
+  split onto its own line, guest vs not-requested, untagged vs not-read,
+  orphan lines), month windows, resume state (including the partial current
+  month and the fields version), the `read_all_orders` refusal, the bulk
+  submit/poll flow (slot contention, finding our op by id, pause vs error),
+  the download retry, and `main()` end to end: ok, pause and resume,
+  error, all-empty, dry run, `--status` without API calls, and the re-crawl
+  that granting `read_customers` triggers.
 - `tests/test_shopify_customers_sync.py` covers schema, the no-PII
   guarantees, JSONL parsing and batching, `record_flag_changes()`, storage,
   env/scope checks, and the bulk submit/poll flow (including finding our own
