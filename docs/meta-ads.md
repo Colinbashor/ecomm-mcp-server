@@ -554,6 +554,31 @@ refusal and the no-change short-circuit. `VideoViewersAudienceTests`
 cover the dry run, de-duplicated rule entries with the page context,
 the duplicate-name check, non-numeric ids and a missing `META_PAGE_ID`.
 
+### Catalog ad copy: `meta_asc_copy_ad.py`
+
+Write-capable, dry-run by default. Catalog (Advantage+ catalog) template ads
+take headline and products from the product set, so the only free text is the
+primary text. This script reads a source catalog ad, copies its whole creative
+(catalog, CTA, `url_tags`, Advantage+ creative settings, identity), replaces the
+primary text with up to five `--body` variants, and creates a new ad `PAUSED`
+in a destination ad set. Needs `META_ACCESS_TOKEN` and `META_AD_ACCOUNT_ID`.
+
+```bash
+python meta_asc_copy_ad.py --source-ad-id 1000000000001 --adset-id 1000000000002     --name "Catalog - Voice test v1" --body "First primary text" --body "Second variant"   # dry run
+python meta_asc_copy_ad.py ... --execute
+python meta_ads_mutate.py resume-ad --ad-id <new ad id> --execute                          # activate separately
+```
+
+- The dry run uses `execution_options=["validate_only"]` on `/ads`; the source
+  and the destination ad set's existing ads are only read.
+- A live ad with the same name already in the ad set is skipped (deleted or
+  archived ones do not count), so a re-run never duplicates.
+- A source that is not a catalog template ad (no `product_set_id` or
+  `template_data`) is refused.
+- Covered by `tests/test_meta_asc_copy_ad.py`: creative rebuilt without
+  mutating the source, optional fields omitted, duplicate-name check, dry-run
+  default and `--execute` passthrough.
+
 ## Write-capable: `meta_catalog_labels_sync.py` — custom labels on a catalog
 
 Writes the five custom labels from `feed_labels.py` (the same labels
