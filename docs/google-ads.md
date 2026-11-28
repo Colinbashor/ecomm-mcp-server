@@ -13,6 +13,7 @@ current-state campaign/asset/conversion-action configuration.
 | `google_ads_detail_sync.py` | standalone | search terms, keywords + Quality Score, paid-vs-organic overlap, conversion-action attribution, device split, Shopping/PMax product demand, PMax search themes |
 | `google_ads_structure_sync.py` | standalone | current-state snapshots: campaigns, asset groups + assets, listing-group filters, conversion-action setup |
 | `google_ads_mutate.py` | standalone, **write-capable** | pause or remove a campaign, remove an ad group, change bidding strategy, a TARGET_ROAS campaign's target, or TIS bid ceiling, demote a conversion action to secondary, append a `final_url_suffix` (UTMs) to campaigns, restrict a Shopping campaign to one feed label, edit a Performance Max *or* standard Shopping listing-group filter tree, add/remove keywords, add/remove/flip `user_list` audience criteria on a campaign, edit an Audience's segment membership, end a Campaign Experiment, build a new search campaign from scratch (budget → campaign → ad group → keywords), clone a Performance Max campaign into a new paused one scoped to one custom-label segment, copy an RSA between ad groups, set campaign geo/language targeting, manage campaign-level negative keywords and shared negative-keyword/brand-exclusion sets, enable a campaign, set per-keyword final URLs, update a shared budget |
+| `google_ads_pmax_images.py` | standalone, **write-capable** | list Performance Max asset groups with their image counts; upload local JPEG/PNG files as image assets and link them to an asset group (field chosen by aspect ratio, 20-image cap enforced); unlink images from a group. Built on `google_ads_mutate.py`'s client helpers |
 
 The structure connector in particular is aimed at "this campaign looks funded
 but isn't serving" — a question spend/impression metrics alone usually can't
@@ -290,6 +291,33 @@ Structure `--only` grain names are `campaigns`, `asset_groups`, `assets`
 (which writes `google_asset_group_assets`), `listing_filters`, and
 `conversion_actions`.
 
+## Performance Max images: `google_ads_pmax_images.py`
+
+Write-capable, dry-run by default, same safety model as `google_ads_mutate.py`
+(it imports that module's client and credentials, so no new env vars).
+
+```bash
+python google_ads_pmax_images.py list                      # asset groups + image counts
+python google_ads_pmax_images.py add --asset-group-id 1000000000001 --dir creative/spring --pattern "*.jpg"
+python google_ads_pmax_images.py add --asset-group-id 1000000000001 --dir creative/spring --pattern "*.jpg" --execute
+python google_ads_pmax_images.py remove --asset-group-id 1000000000001 --asset 2000000000001:SQUARE_MARKETING_IMAGE
+```
+
+- `add` sends every asset create and asset-group link in ONE `mutate` with
+  temporary resource names, so validation is atomic: either the whole batch
+  would succeed or none of it does. `--execute` commits.
+- The aspect ratio picks the field: about 1.91:1 (width 600 or more) is
+  `MARKETING_IMAGE`, 1:1 (300 or more) `SQUARE_MARKETING_IMAGE`, 4:5 (480 or
+  more) `PORTRAIT_MARKETING_IMAGE`. Other ratios and files over 5 MB are
+  skipped with a message.
+- Trap: PMax allows 20 images per asset group in total, across the three
+  fields combined, not 20 per field. `add` counts the existing images first and
+  refuses a batch that would pass the cap.
+- Trap: asset names are the file stem, so re-adding the same files fails on a
+  duplicate name. `remove` only unlinks; the asset stays in the library.
+- `tests/test_google_ads_pmax_images.py` covers classification, image-size
+  parsing, skip rules, the combined cap and the dry-run defaults.
+
 ## Tables
 
 - `ad_metrics` (core, shared across platforms — see the main [README](../README.md#mcp-tools))
@@ -431,7 +459,7 @@ cross-table rollup:
 ## Tests
 
 `tests/test_google_ads_detail_sync.py`, `tests/test_google_ads_structure_sync.py`,
-`tests/test_google_ads_connector.py`, `tests/test_google_ads_mutate.py`
+`tests/test_google_ads_connector.py`, `tests/test_google_ads_mutate.py`, `tests/test_google_ads_pmax_images.py`
 
 `tests/test_google_ads_mutate.py` also pins that the subcommands writing a
 proto3 default (`set-conversion-action-secondary`,

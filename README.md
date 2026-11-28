@@ -147,7 +147,7 @@ writes, and its test coverage.
 
 | Platform | Doc | Core connector | Standalone extras |
 |---|---|---|---|
-| Google Ads | [docs/google-ads.md](docs/google-ads.md) | campaign spend/clicks/conversions | search terms, keywords, Shopping/PMax demand, campaign structure; **write-capable** `google_ads_mutate.py` for pausing/creating/editing live campaigns |
+| Google Ads | [docs/google-ads.md](docs/google-ads.md) | campaign spend/clicks/conversions | search terms, keywords, Shopping/PMax demand, campaign structure; **write-capable** `google_ads_mutate.py` for pausing/creating/editing live campaigns; **write-capable** `google_ads_pmax_images.py` for uploading images to Performance Max asset groups |
 | Google Analytics 4 | [docs/ga4.md](docs/ga4.md) | — | funnel metrics, product performance, landing pages (per-URL and bucketed), Meta paid/organic traffic split, new-vs-returning |
 | Google Merchant Center | [docs/merchant-center.md](docs/merchant-center.md) | — | feed performance, price competitiveness, best-sellers, visibility; **write-capable** `merchant_center_labels_export.py` (margin / markdown / new-arrival / sales-velocity custom labels as a supplemental-feed Google Sheet) and `gmc_promotions_sync.py` (public Shopify discount codes as Merchant Center promotions, plus a product-inclusions sheet) |
 | Google Search Console | [docs/search-console.md](docs/search-console.md) | — | organic search clicks/impressions/position by query and landing page |
