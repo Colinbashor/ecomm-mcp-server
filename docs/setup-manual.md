@@ -290,8 +290,8 @@ and then, because some of what it holds can't be downloaded again.
   This means binding the server beyond your own machine, with a token and
   ideally TLS. Read the whole page first.
 - **Write-capable scripts.** The `*_mutate.py` scripts,
-  `amazon_listing_quality_material_fix.py`, `reacher_sample_limits.py` and
-  `tiktok_promotions.py` change live accounts. They do a dry run unless you
+  `amazon_listing_quality_material_fix.py`, `reacher_sample_limits.py`,
+  `tiktok_promotions.py`, `google_ads_pmax_images.py`, `meta_asc_copy_ad.py`, `meta_catalog_labels_sync.py`, `merchant_center_labels_export.py`, `gmc_promotions_sync.py` change live accounts. They do a dry run unless you
   pass `--execute` (`--yes`, `--apply`). You don't need them for setup.
 - **Google Sheets write tools** for Claude: [google-sheets.md](google-sheets.md).
   They are off unless `WAREHOUSE_MCP_ENABLE_WRITES=1`.
