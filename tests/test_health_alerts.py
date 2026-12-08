@@ -427,5 +427,54 @@ class MainTests(unittest.TestCase):
                 self.assertIn(f"WAREHOUSE_HEALTH_{suffix}", text)
 
 
+
+class PlaybookPointerTests(unittest.TestCase):
+    """Every alert line names the playbook section that says what to do."""
+
+    @staticmethod
+    def _emitted_families() -> set[str]:
+        """Check families warehouse_health.py can emit, read off its source:
+        the literal in each Issue(...) plus every `check = "family:..."`."""
+        import re
+
+        src = Path(wh.__file__).read_text(encoding="utf-8")
+        families = set(re.findall(r"Issue\(\s*[^,()]+,\s*f?[\"']([a-z_]+)", src))
+        families |= set(re.findall(r"\bcheck = f?[\"']([a-z_]+)", src))
+        return families
+
+    def test_every_emitted_family_has_a_playbook_section(self) -> None:
+        families = self._emitted_families()
+        self.assertIn("sync_status", families)  # the scan itself works
+        self.assertEqual(families - set(health_alerts.PLAYBOOK_SECTIONS), set(),
+                         "add the new family to PLAYBOOK_SECTIONS and the playbook")
+
+    def test_the_playbook_has_every_section(self) -> None:
+        text = (health_alerts.HERE / health_alerts.PLAYBOOK).read_text(encoding="utf-8")
+        for family, section in health_alerts.PLAYBOOK_SECTIONS.items():
+            self.assertIn(f"## {section}. `{family}", text)
+
+    def test_new_and_standing_lines_carry_their_section(self) -> None:
+        today = date(2026, 3, 2)
+        new = wh.Issue(wh.ERROR, "auto_volume:feed_x", "last 3 runs wrote 0 rows")
+        old = wh.Issue(wh.ERROR, "sync_status:feed_y", "exit 1")
+        previous = {"sync_status:feed_y": {
+            "severity": wh.ERROR, "message": "exit 1", "first_seen": "2026-02-20",
+            "last_seen": "2026-03-01", "notified_on": "2026-03-01"}}
+        message = build_message(classify([new, old], previous), today,
+                                digest=False, previous=previous)
+        self.assertIn("auto_volume:feed_x: last 3 runs wrote 0 rows [playbook 5]", message)
+        self.assertIn("sync_status:feed_y: exit 1 (standing 10d) [playbook 2]", message)
+        self.assertIn(health_alerts.PLAYBOOK, message)
+
+    def test_a_specific_check_beats_its_family(self) -> None:
+        with patch.dict(health_alerts.PLAYBOOK_CHECKS, {"sync_status:job_z": "9"}):
+            self.assertEqual(health_alerts.playbook_ref("sync_status:job_z"), " [playbook 9]")
+        self.assertEqual(health_alerts.playbook_ref("unknown_family:x"), "")
+
+    def test_silence_stays_silent(self) -> None:
+        """The footer must not turn 'nothing changed' into a message."""
+        self.assertIsNone(build_message(classify([], {}), date(2026, 3, 2), False))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -86,6 +86,7 @@ docs/<platform>.md     per-platform setup + traps  <- READ BEFORE EDITING
 docs/operations.md     notify.py, backup_db.py, offsite_backup.py, disk_probe.py,
                        bq_mirror_sync.py (non-connector utilities)
 docs/health.md         pipeline_runner, warehouse_health, health_alerts, scheduling
+docs/health-alerts.md  what to do for each alert line ([playbook N] in health_alerts.py)
 docs/agent-guide.md    how an assistant queries the warehouse and reports on it
 docs/data-dictionary.md  every table/view: writer script, key, time column, page
 docs/maintaining-docs.md  the docs-update procedure: checklist by change, page template

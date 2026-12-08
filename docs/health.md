@@ -242,6 +242,13 @@ standing conditions are tolerated DEGRADED ones. Identity is the check id and ch
 severity, so a message whose text ticks from "8 days old" to "9 days old" does
 not re-announce. A brand-new WARN is recorded but never pushed.
 
+Every alert line ends with `[playbook N]`, the section of
+[health-alerts.md](health-alerts.md) that says what to do about that check
+family, and the message ends with a footer naming the playbook. The map is
+`PLAYBOOK_SECTIONS` in `health_alerts.py` (`PLAYBOOK_CHECKS` for a single
+check that needs its own section); a test fails if `warehouse_health.py` emits
+a check family that has no section.
+
 State lives in the `health_state` table of the warehouse (one row per open
 check: severity, first/last seen, last notified). It is written **before** the
 push, so a failed send cannot produce a duplicate tomorrow, and a recovered

@@ -131,6 +131,35 @@ def classify(issues: Sequence[wh.Issue],
             "standing": standing}
 
 
+HERE = Path(__file__).resolve().parent
+
+# Every alert line names the section of the playbook that says what to do
+# about it, so whoever reads the notification can act without asking. Keyed
+# by check family (the text before the first ":"). Add a check family to
+# warehouse_health.py and you add its section here and in the playbook;
+# tests/test_health_alerts.py fails on a family with no entry.
+PLAYBOOK = "docs/health-alerts.md"
+PLAYBOOK_SECTIONS = {
+    "sync_log": "1",
+    "sync_status": "2",
+    "freshness": "3",
+    "volume": "4",
+    "auto_volume": "5",
+    "snapshot_gaps": "6",
+    "historical_gaps": "7",
+    "backup_zip": "8",
+}
+# A specific check that needs its own section beats its family's. Empty by
+# default: {"sync_status:weekly_replen": "9"} if you add one to your playbook.
+PLAYBOOK_CHECKS: dict[str, str] = {}
+
+
+def playbook_ref(check: str) -> str:
+    """' [playbook 5]' for a check name, or '' for an unknown family."""
+    section = PLAYBOOK_CHECKS.get(check) or PLAYBOOK_SECTIONS.get(check.split(":", 1)[0])
+    return f" [playbook {section}]" if section else ""
+
+
 def _age(first_seen: str, today: date) -> str:
     seen = wh._date_value(first_seen)
     if seen is None:
@@ -153,12 +182,14 @@ def build_message(buckets: dict[str, list], today: date, digest: bool,
     if buckets["new"]:
         lines.append("*NEW*")
         for issue in buckets["new"]:
-            lines.append(f"- [{issue.severity}] {issue.check}: {issue.message}")
+            lines.append(f"- [{issue.severity}] {issue.check}: {issue.message}"
+                         f"{playbook_ref(issue.check)}")
     if buckets["escalated"]:
         lines.append("*ESCALATED - a tolerated condition has aged out*")
         for issue, was, first_seen in buckets["escalated"]:
             lines.append(f"- [{was} -> {issue.severity}] {issue.check}: "
-                         f"{issue.message}{_age(first_seen, today)}")
+                         f"{issue.message}{_age(first_seen, today)}"
+                         f"{playbook_ref(issue.check)}")
     if buckets["resolved"]:
         lines.append("*RECOVERED*")
         for check, before in buckets["resolved"]:
@@ -191,15 +222,19 @@ def build_message(buckets: dict[str, list], today: date, digest: bool,
     if failing:
         lines.append("*Still failing - not fixed yet*")
         for issue in failing:
-            lines.append(f"- {issue.check}: {issue.message}{since(issue)}")
+            lines.append(f"- {issue.check}: {issue.message}{since(issue)}"
+                         f"{playbook_ref(issue.check)}")
     if digest:
         held = [i for i in standing if i.severity == wh.DEGRADED]
         if held:
             lines.append("*Still degraded, tolerated for now*")
             for issue in held:
-                lines.append(f"- {issue.check}: {issue.message}")
+                lines.append(f"- {issue.check}: {issue.message}"
+                             f"{playbook_ref(issue.check)}")
     if not lines:
         return None
+    lines.append(f"What each line means and what to do: {PLAYBOOK}, "
+                 "at the section in [playbook ...].")
     return f"*Warehouse health - {today.isoformat()}*\n" + "\n".join(lines)
 
 
