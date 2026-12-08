@@ -73,6 +73,7 @@ python amazon_rank_sync.py --asins-file asins.txt   # or --asins B0FOO,B0BAR
 python amazon_fees_sync.py                          # or --week YYYY-MM-DD
 python amazon_fees_sync.py --only fee_preview,storage,reimbursements,promotions,shipments
 python amazon_fees_sync.py --week 2026-06-22 --only shipments --no-heal   # just that week, no self-heal
+python amazon_fees_sync.py --collect                # poll reports left pending; run last in your weekly job
 python amazon_economics_sync.py                     # or --week YYYY-MM-DD / --weeks N to backfill
 python amazon_traffic_sync.py                       # or --week / --weeks N / --month YYYY-MM
 python amazon_traffic_sync.py --repair               # re-pull only weeks recorded incomplete
@@ -217,10 +218,10 @@ own function rather than inline logic in `main()`.
 promotions and fulfilled shipments are requested one Mon-Sun week per run,
 so a report that times out in Amazon's queue used to lose its week for
 good. Every week-mode request now lands in `amazon_fees_coverage`
-(`report`, `week_start` PK; `status` complete / empty / failed,
-`rows_written`, `attempts`, `last_error`), and each run first re-requests
-weeks in the previous `HEAL_LOOKBACK_WEEKS` (6) whose last attempt
-**failed**, up to `MAX_HEAL_ATTEMPTS` (4) each. The heal keys on what was
+(`report`, `week_start` PK; `status` complete / empty / failed / pending,
+`rows_written`, `attempts`, `last_error`, `report_id`), and each run first
+re-requests weeks in the previous `HEAL_LOOKBACK_WEEKS` (6) whose last
+attempt **failed** or is **pending**, up to `MAX_HEAL_ATTEMPTS` (4) each. The heal keys on what was
 asked, never on missing data rows: a quiet week legitimately returns
 nothing (`empty`) and is not re-asked. Weeks with no coverage row, i.e.
 from before the table existed, are not healed. Data rows and their
@@ -229,6 +230,29 @@ the others. The poll budget per report is 60 minutes
 (`AMAZON_FEES_REPORT_TIMEOUT_MIN` overrides) — the flat-file queue can run
 well past 20 minutes when congested. `--no-heal` requests only the target
 week (manual backfills).
+
+Two `degraded` causes are not lost data (*assumed from the upstream
+deployment's report history, not re-verified here*):
+
+- **A slow report is still being built.** Amazon builds one
+  fulfilled-shipments report at a time per seller, and another app on the
+  same account requesting it queues ahead of you. Requesting again only
+  queues a duplicate. So a report that outlives the poll budget is recorded
+  `pending` with its `report_id`, and the next attempt (the heal, or
+  `--collect`) **polls that id** instead of creating a new request. If the
+  pending report ended FATAL, the week is requested afresh.
+  `--collect` polls pending ids only (up to `AMAZON_FEES_COLLECT_WAIT_MIN`,
+  default 15, each), makes no API call and writes no `sync_log` row when
+  nothing is pending, and logs `degraded` (exit 0) if a report is still
+  queued. Run it at the end of your weekly job to pick up a slow report the
+  same day.
+- **Reimbursements FATAL.** Amazon can refuse (FATAL, no error document) a
+  reimbursements request whose start DATE matches a report it built for the
+  account a few hours earlier. A request starting one day earlier succeeds,
+  so on a FATAL the run retries once from the day before and keeps only the
+  rows whose `approval-date` falls inside the week (rows with no date are
+  kept; a missing `approval-date` column raises rather than storing the
+  wider window). Other reports are not widened.
 
 Run behaviour of `amazon_fees_sync.py`, for schedulers and anyone reading
 `sync_log` (platform `amazon_fees`):

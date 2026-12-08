@@ -3,8 +3,9 @@
 Covers: schema creation, the header-driven TSV parser (`_rows`, including BOM
 and quoted headers), the money/int coercion helpers ("--" and thousands
 separators), each report's row-shaping parser, the MCF composite
-merchant-order-id split, and the CANCELLED-window / per-report-failure
-handling in `sync()`.
+merchant-order-id split, the CANCELLED-window / per-report-failure
+handling in `sync()`, the coverage self-heal, pending report ids and
+`collect()`, and the reimbursements widen-and-trim retry.
 """
 from __future__ import annotations
 
@@ -158,10 +159,8 @@ class SyncTests(unittest.TestCase):
                     os.environ[k] = v
 
 
-class CoverageAndHealTests(unittest.TestCase):
-    """A timed-out week-mode report used to lose its week for good: each run
-    asked for one week and nothing re-asked. Coverage records what was asked;
-    the heal re-asks recent FAILED weeks, never weeks that merely lack rows."""
+class _FeesDB(unittest.TestCase):
+    """An in-memory warehouse with the fees schema and coverage helpers."""
 
     def setUp(self) -> None:
         os.environ["SPAPI_MARKETPLACE_ID"] = "ATVPDKIKX0DER"
@@ -177,6 +176,16 @@ class CoverageAndHealTests(unittest.TestCase):
     def _record(self, week: str, status: str, times: int = 1, report: str = "shipments") -> None:
         for _ in range(times):
             fees.record_coverage(self.conn, report, week, week, status, 0, None, "t")
+
+    def _shipments_tsv(self, sii: str) -> str:
+        return _tsv(["shipment-item-id", "shipment-date", "quantity-shipped", "item-price"],
+                    [sii, "2026-09-01T10:00:00+00:00", "1", "50"])
+
+
+class CoverageAndHealTests(_FeesDB):
+    """A timed-out week-mode report used to lose its week for good: each run
+    asked for one week and nothing re-asked. Coverage records what was asked;
+    the heal re-asks recent FAILED weeks, never weeks that merely lack rows."""
 
     def test_attempts_accumulate_and_status_is_overwritten(self) -> None:
         fees.record_coverage(self.conn, "shipments", "2026-08-31", "2026-09-06",
@@ -198,10 +207,6 @@ class CoverageAndHealTests(unittest.TestCase):
 
     def test_missing_coverage_row_is_never_healed(self) -> None:
         self.assertEqual(fees.heal_weeks(self.conn, "shipments", date(2026, 10, 12)), [])
-
-    def _shipments_tsv(self, sii: str) -> str:
-        return _tsv(["shipment-item-id", "shipment-date", "quantity-shipped", "item-price"],
-                    [sii, "2026-09-01T10:00:00+00:00", "1", "50"])
 
     def test_failed_week_is_re_requested_on_the_next_run(self) -> None:
         with patch.object(fees, "_create_and_download",
@@ -242,6 +247,166 @@ class CoverageAndHealTests(unittest.TestCase):
             fees.sync(self.conn, date(2026, 9, 7), ["shipments"])
             fees.sync(self.conn, date(2026, 9, 14), ["shipments"])
         self.assertEqual(calls, ["2026-09-07", "2026-09-14"])
+
+
+class PendingReportTests(_FeesDB):
+    """A report we stopped waiting for is still in Amazon's queue. It is kept
+    `pending` with its id and polled; asking again only queues a duplicate."""
+
+    def _pending(self):
+        return self.conn.execute(
+            "SELECT week_start, status, report_id, attempts FROM amazon_fees_coverage "
+            "ORDER BY week_start").fetchall()
+
+    @staticmethod
+    def _queued(host, rt, ws, we, report_id=None, wait_min=None):
+        raise fees.ReportStillQueued(rt, "RPT-1", 60)
+
+    def _leave_pending(self, week: date = date(2026, 3, 2)) -> None:
+        with patch.object(fees, "_create_and_download", side_effect=self._queued):
+            total, errors = fees.sync(self.conn, week, ["shipments"])
+        self.assertEqual((total, len(errors)), (0, 1))
+
+    def test_timeout_records_pending_with_the_report_id(self) -> None:
+        self._leave_pending()
+        self.assertEqual(self._pending(), [("2026-03-02", "pending", "RPT-1", 1)])
+
+    def test_collect_polls_the_id_and_never_requests(self) -> None:
+        self._leave_pending()
+        seen = []
+
+        def poll(host, rt, ws, we, report_id=None, wait_min=None):
+            seen.append((ws, report_id, wait_min))
+            return self._shipments_tsv("S-1")
+
+        with patch.object(fees, "_create_and_download", side_effect=poll):
+            pending, total, errors = fees.collect(self.conn, date(2026, 3, 2), ["shipments"])
+        self.assertEqual((pending, total, errors), (1, 1, []))
+        self.assertEqual(seen, [("2026-03-02", "RPT-1", fees.COLLECT_WAIT_MIN)])
+        self.assertEqual(self._pending(), [("2026-03-02", "complete", None, 2)])
+
+    def test_collect_still_queued_keeps_the_id(self) -> None:
+        self._leave_pending()
+        with patch.object(fees, "_create_and_download", side_effect=self._queued):
+            pending, total, errors = fees.collect(self.conn, date(2026, 3, 2), ["shipments"])
+        self.assertEqual((pending, total, len(errors)), (1, 0, 1))
+        self.assertEqual(self._pending(), [("2026-03-02", "pending", "RPT-1", 2)])
+
+    def test_collect_with_nothing_pending_makes_no_call(self) -> None:
+        def boom(*a, **k):
+            raise AssertionError("collect must not call Amazon when nothing is pending")
+
+        with patch.object(fees, "_create_and_download", side_effect=boom):
+            self.assertEqual(fees.collect(self.conn, date(2026, 3, 2), ["shipments"]),
+                             (0, 0, []))
+
+    def test_heal_polls_a_pending_id_instead_of_requesting_again(self) -> None:
+        self._leave_pending()
+        calls = []
+
+        def fake(host, rt, ws, we, report_id=None, wait_min=None):
+            calls.append((ws, report_id))
+            return self._shipments_tsv(f"S-{ws}")
+
+        with patch.object(fees, "_create_and_download", side_effect=fake):
+            fees.sync(self.conn, date(2026, 3, 9), ["shipments"])
+        self.assertEqual(calls, [("2026-03-02", "RPT-1"), ("2026-03-09", None)])
+
+    def test_pending_report_that_ended_fatal_is_requested_afresh(self) -> None:
+        self._leave_pending()
+        calls = []
+
+        def fake(host, rt, ws, we, report_id=None, wait_min=None):
+            calls.append((ws, report_id))
+            if report_id:
+                raise fees.ReportFatal("FATAL")
+            return self._shipments_tsv(f"S-{ws}")
+
+        with patch.object(fees, "_create_and_download", side_effect=fake):
+            total, errors = fees.sync(self.conn, date(2026, 3, 9), ["shipments"])
+        self.assertEqual(errors, [])
+        self.assertEqual(calls, [("2026-03-02", "RPT-1"), ("2026-03-02", None),
+                                 ("2026-03-09", None)])
+        self.assertEqual([r[:3] for r in self._pending()],
+                         [("2026-03-02", "complete", None), ("2026-03-09", "complete", None)])
+
+
+class ReimbursementsFatalTests(_FeesDB):
+    """Amazon can FATAL a reimbursements request whose start DATE matches a
+    report it built for the account a few hours earlier. One retry from the day
+    before, trimmed back to the week on approval-date."""
+
+    HEADER = ["approval-date", "reimbursement-id", "sku", "amazon-order-id",
+              "amount-total", "quantity-reimbursed-total"]
+
+    def test_fatal_retries_from_the_day_before_and_keeps_only_the_week(self) -> None:
+        calls = []
+
+        def fake(host, rt, ws, we):
+            calls.append((ws, we))
+            if ws == "2026-03-02":
+                raise fees.ReportFatal("GET_FBA_REIMBURSEMENTS_DATA failed: FATAL")
+            return _tsv(self.HEADER,
+                        ["2026-03-01T21:00:00+00:00", "R-SUN", "SKU-1001", "O-1", "5", "1"],
+                        ["2026-03-02T08:00:00+00:00", "R-MON", "SKU-1001", "O-1", "5", "1"],
+                        ["2026-03-08T23:59:00+00:00", "R-END", "SKU-1001", "O-1", "5", "1"])
+
+        with patch.object(fees, "_create_and_download", side_effect=fake):
+            total, errors = fees.sync(self.conn, date(2026, 3, 2), ["reimbursements"])
+        self.assertEqual(errors, [])
+        self.assertEqual(calls, [("2026-03-02", "2026-03-08"), ("2026-03-01", "2026-03-08")])
+        got = self.conn.execute("SELECT reimbursement_id FROM amazon_fba_reimbursements "
+                                "ORDER BY 1").fetchall()
+        self.assertEqual(got, [("R-END",), ("R-MON",)])
+
+    def test_second_fatal_is_recorded_failed_for_the_heal(self) -> None:
+        with patch.object(fees, "_create_and_download",
+                          side_effect=fees.ReportFatal("FATAL")):
+            total, errors = fees.sync(self.conn, date(2026, 3, 2), ["reimbursements"])
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(self._cov("reimbursements", "2026-03-02")[0], "failed")
+
+    def test_shipments_fatal_is_not_widened(self) -> None:
+        calls = []
+
+        def fake(host, rt, ws, we):
+            calls.append(ws)
+            raise fees.ReportFatal("FATAL")
+
+        with patch.object(fees, "_create_and_download", side_effect=fake):
+            fees.sync(self.conn, date(2026, 3, 2), ["shipments"])
+        self.assertEqual(calls, ["2026-03-02"])
+
+
+class KeepWindowTests(unittest.TestCase):
+    def test_rows_outside_the_week_are_dropped_and_blank_dates_kept(self) -> None:
+        text = _tsv(["reimbursement-id", "approval-date"],
+                    ["a", "2026-03-01T23:59:59+00:00"], ["b", "2026-03-02T00:00:00+00:00"],
+                    ["c", "2026-03-08T23:59:59+00:00"], ["d", "2026-03-09T00:00:00+00:00"],
+                    ["e", ""])
+        kept = [r["reimbursement-id"] for r in
+                fees._rows(fees._keep_window(text, "approval-date", "2026-03-02", "2026-03-08"))]
+        self.assertEqual(kept, ["b", "c", "e"])
+
+    def test_missing_date_column_raises_rather_than_storing_the_wide_window(self) -> None:
+        with self.assertRaises(RuntimeError):
+            fees._keep_window(_tsv(["x"], ["1"]), "approval-date", "2026-03-02", "2026-03-08")
+
+
+class CoverageMigrationTests(unittest.TestCase):
+    def test_old_table_gains_report_id_and_record_coverage_still_writes(self) -> None:
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE amazon_fees_coverage (report TEXT NOT NULL, "
+                     "week_start TEXT NOT NULL, week_end TEXT NOT NULL, status TEXT NOT NULL, "
+                     "rows_written INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL "
+                     "DEFAULT 0, last_error TEXT, last_attempt_at TEXT NOT NULL, "
+                     "PRIMARY KEY (report, week_start))")
+        fees.ensure_schema(conn)
+        fees.ensure_schema(conn)  # idempotent
+        fees.record_coverage(conn, "shipments", "2026-03-02", "2026-03-08", "pending",
+                             0, "queued", "t", report_id="RPT-9")
+        self.assertEqual(fees.pending_weeks(conn, "shipments", date(2026, 3, 9)),
+                         [(date(2026, 3, 2), "RPT-9")])
 
 
 if __name__ == "__main__":
