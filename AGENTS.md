@@ -331,6 +331,8 @@ Follow an existing standalone sync; they share a shape.
    a human sees first. Keep the platform name stable: `warehouse_health.py`
    keys its checks on it, and add the new platform (and its tables) to its
    defaults — see [Statuses, exit codes and health](#statuses-exit-codes-and-health).
+   A scheduled report or email that writes no rows logs itself with
+   `db.run_logged(platform, main)` (see [docs/health.md](docs/health.md)).
 5. Support `--dry-run` (or `--probe`), a date window, and resume.
    Make outbound calls through `warehouse/net.py`: `net.request()` instead of
    a bare `requests.get/post`, or `net.retry_call()` around a client-library

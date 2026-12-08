@@ -847,5 +847,85 @@ class ExitCodeTests(unittest.TestCase):
                              "a health check must never create the database")
 
 
+
+class LoggingSinceTests(_Conn):
+    """A job declared before its first scheduled run is silent until that run
+    is due, then red like any other job that never logged."""
+
+    def test_a_new_job_is_silent_until_its_first_run_is_due(self) -> None:
+        spec = wh.ScheduledJobSpec("monthly_x", 33, logging_since=date(2026, 3, 1))
+        self.assertEqual(wh.check_scheduled_jobs(self.conn, date(2026, 4, 3), (spec,)), [])
+        late = wh.check_scheduled_jobs(self.conn, date(2026, 4, 4), (spec,))
+        self.assertEqual([i.severity for i in late], [wh.ERROR])
+        self.assertIn("has ever been written", late[0].message)
+
+    def test_a_logged_error_is_red_even_in_the_grace_window(self) -> None:
+        spec = wh.ScheduledJobSpec("report_x", 1, logging_since=date(2026, 3, 1))
+        _log(self.conn, [_run("report_x", "2026-03-02", "error", 0, "upload reset")])
+        issues = wh.check_scheduled_jobs(self.conn, date(2026, 3, 2), (spec,))
+        self.assertEqual([i.severity for i in issues], [wh.ERROR])
+        self.assertIn("upload reset", issues[0].message)
+
+    def test_config_accepts_an_iso_date_and_rejects_garbage(self) -> None:
+        cfg = wh.parse_config({"scheduled_jobs": [
+            {"platform": "x", "max_age_days": 8, "logging_since": "2026-03-01"}]})
+        self.assertEqual(cfg.scheduled_jobs[0].logging_since, date(2026, 3, 1))
+        with self.assertRaises(wh.ConfigError):
+            wh.parse_config({"scheduled_jobs": [
+                {"platform": "x", "max_age_days": 8, "logging_since": "soon"}]})
+
+
+class RunLoggedTests(unittest.TestCase):
+    """warehouse.db.run_logged turns a script's exit into one sync_log row."""
+
+    def _run(self, main, *args, argv=("prog",)):
+        rows = []
+        with patch.object(db, "log_sync", side_effect=lambda *a: rows.append(a)),                 patch("sys.argv", list(argv)):
+            try:
+                rc = db.run_logged("job_x", main, *args)
+            except Exception as e:  # noqa: BLE001
+                rc = e
+        return rc, rows
+
+    def test_zero_and_none_are_ok(self) -> None:
+        for result in (0, None):
+            rc, rows = self._run(lambda r=result: r)
+            self.assertEqual(rc, 0)
+            self.assertEqual((rows[0][0], rows[0][3]), ("job_x", "ok"))
+
+    def test_nonzero_exit_is_error_and_keeps_its_code(self) -> None:
+        rc, rows = self._run(lambda: 3)
+        self.assertEqual(rc, 3)
+        self.assertEqual((rows[0][3], rows[0][4]), ("error", "exit 3"))
+
+    def test_sys_exit_inside_main_is_read(self) -> None:
+        def main():
+            raise SystemExit(1)
+        rc, rows = self._run(main)
+        self.assertEqual((rc, rows[0][3]), (1, "error"))
+
+    def test_an_exception_is_logged_then_reraised(self) -> None:
+        def main():
+            raise ConnectionResetError("connection reset by peer")
+        rc, rows = self._run(main)
+        self.assertIsInstance(rc, ConnectionResetError)
+        self.assertEqual(rows[0][3], "error")
+        self.assertIn("connection reset", rows[0][4])
+
+    def test_args_are_passed_through(self) -> None:
+        rc, rows = self._run(lambda a, b: 0 if (a, b) == (1, 2) else 9, 1, 2)
+        self.assertEqual((rc, rows[0][3]), (0, "ok"))
+
+    def test_help_is_not_logged(self) -> None:
+        rc, rows = self._run(lambda: 0, argv=("prog", "--help"))
+        self.assertEqual((rc, rows), (0, []))
+
+    def test_a_failed_log_write_does_not_change_the_exit_code(self) -> None:
+        with patch.object(db, "log_sync",
+                          side_effect=sqlite3.OperationalError("database is locked")),                 patch("sys.argv", ["prog"]):
+            self.assertEqual(db.run_logged("job_x", lambda: 0), 0)
+            self.assertEqual(db.run_logged("job_x", lambda: 2), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

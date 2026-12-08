@@ -304,6 +304,49 @@ def replace_shopify_order_tags(orders: list[dict]) -> int:
     return len(tag_rows)
 
 
+def run_logged(platform: str, main, *args) -> int:
+    """Run a script's main() and record the outcome in sync_log as `platform`.
+
+    For scheduled reports, emails and other jobs that produce files or
+    messages rather than rows, so warehouse_health can tell a failed or
+    skipped run from a healthy one. Use it as the whole `__main__` block:
+    `raise SystemExit(run_logged("my_report", main))`.
+
+    - return 0 / None, or SystemExit(0)  -> `ok`
+    - any other return or exit code      -> `error`, message "exit <code>"
+    - an exception                       -> `error` with its text, then re-raised
+    rows_written is 0 (so the zero-row volume checks never judge these jobs;
+    watch them with a `scheduled_jobs` entry instead). A failure to WRITE the
+    row is printed and never changes the job's own exit code. `-h/--help` is
+    not logged.
+    """
+    import sys
+
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):
+        return main(*args) or 0
+    started = now()
+
+    def _record(status: str, message: str) -> None:
+        try:
+            log_sync(platform, started, 0, status, message)
+        except Exception as e:  # noqa: BLE001 - logging must not fail the job
+            print(f"[run_logged] could not write sync_log row for {platform}: {e}")
+
+    try:
+        rc = main(*args)
+    except SystemExit as e:
+        rc = e.code
+    except BaseException as e:
+        _record("error", f"{type(e).__name__}: {e}")
+        raise
+    if rc is None or rc == 0:
+        _record("ok", "")
+        return 0
+    code = rc if isinstance(rc, int) else 1
+    _record("error", f"exit {rc}")
+    return code
+
+
 def log_sync(platform: str, started_at: str, rows_written: int, status: str, message: str = "") -> None:
     conn = connect()
     with conn:

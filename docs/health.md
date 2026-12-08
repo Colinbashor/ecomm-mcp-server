@@ -101,7 +101,19 @@ by design ("a proposal is waiting for review") lists it in
 `expected_statuses`, because the escalation clock would otherwise go red
 waiting for an `ok` the job never writes. A declared job that has never run is
 an ERROR regardless of `only_seen_platforms`: declaring it says it runs. Don't
-list a job in both `status_platforms` and `scheduled_jobs`.
+list a job in both `status_platforms` and `scheduled_jobs`. To declare a job
+before its first scheduled run, give it `logging_since` (the ISO date it
+started logging): until `max_age_days` have passed since then, a missing row
+is silent; a logged `error` is red at once.
+
+A report, email or other job that writes files rather than rows can log itself
+with `warehouse.db.run_logged`, used as its whole `__main__` block:
+`raise SystemExit(run_logged("my_report", main))`. A return of 0/None (or
+`SystemExit(0)`) logs `ok`; any other code logs `error` "exit <code>" and is
+returned; an exception logs `error` with its text and is re-raised. It writes
+`rows_written` 0, `--help` runs unlogged, and a failure to write the row never
+changes the exit code. Watch such a job with a `scheduled_jobs` entry, not the
+volume check.
 
 The one exception to "silent or ERROR" is a job whose **blocked** result
 shares a status with its routine one: "a proposal is waiting for review" and
@@ -173,7 +185,7 @@ you want to tweak one entry, or use `disable` to drop a single check.
 | `snapshot_tables` | inventory / waitlist snapshots | list of `{name, table, date_column?, platform?}` |
 | `snapshot_lookback_days` | `21` | window for snapshot gaps |
 | `date_series` | Google/Meta ad days, GA4 days | list of `{name, sql, platform?}`; `sql` returns one date per row |
-| `scheduled_jobs` | `[]` | list of `{platform, max_age_days, expected_statuses?, blocked_prefix?, blocked_escalate_days?}`; `max_age_days` = the longest normal gap between runs plus slack; `expected_statuses` defaults to `["ok", "success"]`; the two `blocked_*` keys go together (see above) |
+| `scheduled_jobs` | `[]` | list of `{platform, max_age_days, expected_statuses?, blocked_prefix?, blocked_escalate_days?, logging_since?}`; `max_age_days` = the longest normal gap between runs plus slack; `expected_statuses` defaults to `["ok", "success"]`; the two `blocked_*` keys go together; `logging_since` is an ISO date (see above) |
 | `verified_empty_dates` | `{}` | `{series_name: ["YYYY-MM-DD", ...]}` days verified to have no data |
 | `disable` | `[]` | check ids to drop, shell wildcards allowed: `["freshness:gmc_visibility", "historical_gaps:*"]` |
 

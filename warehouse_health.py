@@ -180,8 +180,23 @@ class ScheduledJobSpec:
     # blocked_escalate_days. Give both or neither.
     blocked_prefix: str | None = None
     blocked_escalate_days: int | None = None
+    # The date this job STARTED writing sync_log rows, for a job declared
+    # before its first scheduled run. Until max_age_days have passed since
+    # then, "no row has ever been written" is silent instead of an ERROR (a
+    # monthly job registered today must not be red for a month). None = it
+    # already logs. In health.json: an ISO date, "2026-01-05".
+    logging_since: date | None = None
 
     def __post_init__(self):
+        since = self.logging_since
+        if isinstance(since, str):
+            try:
+                since = date.fromisoformat(since)
+            except ValueError as exc:
+                raise TypeError(f"logging_since: {exc}") from exc
+            object.__setattr__(self, "logging_since", since)
+        if since is not None and not isinstance(since, date):
+            raise TypeError(f"logging_since must be an ISO date, got {since!r}")
         if isinstance(self.expected_statuses, str):
             raise TypeError("expected_statuses must be a list of statuses")
         object.__setattr__(self, "expected_statuses",
@@ -269,6 +284,37 @@ DEFAULT_STATUS_PLATFORMS: dict[str, int] = {
     # -- an incremental --days window on a quiet store can legitimately be empty.
     "catalog": STALE_RUN_DAYS,
     "tiktok_finance": STALE_RUN_DAYS,
+    # Multi-section connectors log one platform per section, so one failing
+    # section is visible on its own. Algolia and Reacher accrue forward: a
+    # missed window cannot be re-fetched, so their stops matter most.
+    "algolia_placement": STALE_RUN_DAYS,
+    "algolia_hits": STALE_RUN_DAYS,
+    "algolia_searches": STALE_RUN_DAYS,
+    "algolia_positions": STALE_RUN_DAYS,
+    "algolia_daily": STALE_RUN_DAYS,
+    "klaviyo_campaigns": STALE_RUN_DAYS,
+    "klaviyo_flows": STALE_RUN_DAYS,
+    "klaviyo_audience": STALE_RUN_DAYS,
+    "klaviyo_attr_channel": STALE_RUN_DAYS,
+    "klaviyo_attr_flow": STALE_RUN_DAYS,
+    "reacher_metrics": STALE_RUN_DAYS,
+    "reacher_shop_gmv": STALE_RUN_DAYS,
+    "reacher_gmv_max": STALE_RUN_DAYS,
+    "reacher_gmv_max_products": STALE_RUN_DAYS,
+    "reacher_creators": STALE_RUN_DAYS,
+    "reacher_creator_weekly": STALE_RUN_DAYS,
+    "reacher_creator_products": STALE_RUN_DAYS,
+    "reacher_product_weekly": STALE_RUN_DAYS,
+    "reacher_samples": STALE_RUN_DAYS,
+    "reacher_sample_requests_weekly": STALE_RUN_DAYS,
+    "reacher_automation_products": STALE_RUN_DAYS,
+    "reacher_sample_products": STALE_RUN_DAYS,
+    "reacher_video_creative": STALE_RUN_DAYS,
+    "reacher_shop_health": STALE_RUN_DAYS,
+    "reacher_automations": STALE_RUN_DAYS,
+    "reacher_outreach_weekly": STALE_RUN_DAYS,
+    "tiktok_live_sessions": STALE_RUN_DAYS,
+    "tiktok_live_products": STALE_RUN_DAYS,
     # backup_db.py, nightly. Tighter than a feed: with the 3-day default a
     # backup that stops (a reboot, a full disk) reads green for two missed
     # nights, and those nights are the only copy of every snapshot-only
@@ -287,6 +333,17 @@ DEFAULT_STATUS_PLATFORMS: dict[str, int] = {
     # item did not reach the bucket verified. A week plus a day of slack.
     "offsite_backup": 8,
     "amazon_sqp": 9,
+    # The other weekly Amazon report feeds. A week plus slack, so a health
+    # run that comes before this week's pull still reads last week's row.
+    "ba_search_terms": 9,
+    "ba_search_catalog": 9,
+    "ba_market_basket": 9,
+    "amazon_rank": 9,
+    "amazon_economics": 9,
+    "amazon_traffic": 9,
+    # amazon_fees_sync.py: `degraded` = a report still pending in Amazon's
+    # queue or one grain failed; the escalation clock turns a standing one red.
+    "amazon_fees": 9,
     # amazon_listing_quality_sync.py, run weekly: a week plus slack.
     "amazon_listing_quality": 9,
     # monthly
@@ -1043,6 +1100,9 @@ def check_scheduled_jobs(
             (spec.platform,),
         ).fetchone()
         if row is None:
+            if (spec.logging_since is not None
+                    and (today - spec.logging_since).days <= spec.max_age_days):
+                continue        # first scheduled run not due yet
             issues.append(Issue(
                 ERROR, check,
                 "no sync_log row has ever been written for this job "
