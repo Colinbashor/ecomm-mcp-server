@@ -25,7 +25,11 @@ jobs:
     strategy:
       fail-fast: false          # one platform failing must not hide the others
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # The Monday schedule exists for `audit`; it skips macOS because hosted
+        # macOS runners are often not acquired at that hour, which failed the
+        # job ("not acquired by Runner") with no test having run. Every push
+        # and PR still tests macOS, and no code changes between schedules.
+        os: ${{ fromJSON(github.event_name == 'schedule' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
         python: ["3.14"]
         include:
           # README promises "Python 3.11 or newer", so the floor is tested too.
