@@ -68,9 +68,9 @@ USAGE:
 
 SELF-HEAL: every week-mode request (reimbursements, promotions, shipments) is
 recorded in `amazon_fees_coverage` — what was ASKED and what came back
-(complete / empty / failed). Each run then also re-requests up to
-HEAL_LOOKBACK_WEEKS of recent weeks whose last attempt FAILED (at most
-MAX_HEAL_ATTEMPTS each). Without this, a report that times out in Amazon's
+(complete / empty / failed / pending). Each run then also retries up to
+HEAL_LOOKBACK_WEEKS of recent weeks whose last attempt FAILED or is PENDING
+(at most MAX_HEAL_ATTEMPTS each). Without this, a report that times out in Amazon's
 queue loses its week permanently, because every run only asks for one week.
 The heal keys on the coverage table, never on missing data rows: a quiet week
 can legitimately return nothing and must not be re-requested forever. Weeks
@@ -740,7 +740,7 @@ def main() -> int:
     p.add_argument("--week", help="Monday of the report week (default: prior complete week)")
     p.add_argument("--only", help="comma list: " + ",".join(REPORTS))
     p.add_argument("--no-heal", action="store_true",
-                   help="skip re-requesting recent weeks whose last attempt failed")
+                   help="skip retrying recent weeks whose last attempt failed or is pending")
     p.add_argument("--collect", action="store_true",
                    help="only poll reports left PENDING by an earlier run (never a new "
                         "request); no sync_log row when nothing is pending")
