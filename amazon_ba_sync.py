@@ -37,9 +37,15 @@ named *_pct. Getting this backwards makes every share look 100x off.
 WHICH ASINs ARE "OURS": grains (b) and (c) need to know which ASINs are yours
 (to flag a term/pair as involving your own catalog). Like amazon_sqp_sync.py,
 this scaffold has no product/catalog table of its own to source that from, so
-you pass it explicitly via `--asins`/`--asins-file`; as a weak fallback,
-amazon_rank_sync.fallback_asins() is used when neither is given (see that
-module's docstring for its limitations).
+you pass it explicitly via `--asins`/`--asins-file`. When neither is given,
+brand_analytics.default_asins() is used: on the seller account (the default)
+it is the weak amazon_rank_sync.fallback_asins(); on the vendor account
+(SPAPI_BA_ACCOUNT=vendor) it is every ASIN in amazon_vendor_catalog.
+
+VENDOR ACCOUNT (SPAPI_BA_ACCOUNT=vendor): grain (a) Search Catalog Performance is not available to
+vendors (verified 2026-12-16), so the default grain list on the vendor account
+is (b)(c) only. Asking for it with --only search_catalog logs an error for that
+grain without requesting a report.
 
 OPTIONAL BRAND WATCHLIST: grain (b) can also flag a search term because it
 contains one of your own brand names or a named competitor's, even when
@@ -64,12 +70,14 @@ brings its whole top-3 with it and splitting the cap mid-term would store a
 partial, misleading result.
 
 USAGE:
-  python amazon_ba_sync.py --asins-file asins.txt                     # prior BA week: (a)(b)(c)
+  python amazon_ba_sync.py                                            # prior BA week; vendor: (b)(c), seller: (a)(b)(c)
+  python amazon_ba_sync.py --asins-file asins.txt                     # same, with an explicit "ours" list
   python amazon_ba_sync.py --asins-file asins.txt --week 2026-06-28
   python amazon_ba_sync.py --asins-file asins.txt --only search_catalog,market_basket
   python amazon_ba_sync.py --asins-file asins.txt --weeks 13 --only search_catalog,market_basket
   python amazon_ba_sync.py --month 2026-06                            # (d) repeat purchase
   python amazon_ba_sync.py --asins-file asins.txt --fallback-weeks 1  # weekly Monday-lag guard
+  python amazon_ba_sync.py --only market_basket --lag-weeks 1 --weeks 2  # a Sunday-morning scheduled run
 """
 from __future__ import annotations
 
@@ -83,10 +91,10 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from amazon_rank_sync import fallback_asins
 from warehouse import db as warehouse_db
 from warehouse.brand_analytics import (
-    run_ba_report, BAReportCancelled, BAReportFatal, CREATE_SPACING_SEC)
+    run_ba_report, BAReportCancelled, BAReportFatal, CREATE_SPACING_SEC,
+    account, available, default_asins)
 
 load_dotenv()
 HERE = Path(__file__).resolve().parent
@@ -269,7 +277,7 @@ def _target_asins(args: argparse.Namespace, conn: sqlite3.Connection) -> list[st
     elif args.asins_file:
         asins = [ln.strip() for ln in Path(args.asins_file).read_text().splitlines() if ln.strip()]
     else:
-        asins = fallback_asins(conn)
+        asins = default_asins(conn)
     return asins
 
 
@@ -462,6 +470,16 @@ WEEKLY_GRAINS = {
     "search_terms": ("ba_search_terms", sync_search_terms),
     "market_basket": ("ba_market_basket", sync_market_basket),
 }
+GRAIN_REPORT_TYPES = {
+    "search_catalog": "GET_BRAND_ANALYTICS_SEARCH_CATALOG_PERFORMANCE_REPORT",
+    "search_terms": "GET_BRAND_ANALYTICS_SEARCH_TERMS_REPORT",
+    "market_basket": "GET_BRAND_ANALYTICS_MARKET_BASKET_REPORT",
+}
+
+
+def default_grains() -> list[str]:
+    """Every weekly grain the configured account can actually pull."""
+    return [g for g in WEEKLY_GRAINS if available(GRAIN_REPORT_TYPES[g])]
 
 
 def _prior_ba_sunday(today: date | None = None) -> date:
@@ -470,6 +488,19 @@ def _prior_ba_sunday(today: date | None = None) -> date:
     if last_sunday + timedelta(days=6) >= today:
         last_sunday -= timedelta(days=7)
     return last_sunday
+
+
+def _base_week(week: str | None, lag_weeks: int, today: date | None = None) -> date:
+    """The BA Sunday a run starts from: --week if given, else the last
+    completed Sun-Sat week stepped back --lag-weeks more.
+
+    The lag exists for scheduled runs. Run on a Sunday morning, the last
+    completed week ended hours ago and is not published yet; Amazon answers
+    FATAL, not an empty report, so --fallback-weeks never steps back.
+    """
+    if week:
+        return date.fromisoformat(week)
+    return _prior_ba_sunday(today) - timedelta(weeks=max(lag_weeks, 0))
 
 
 def _month_bounds(ym: str) -> tuple[date, date]:
@@ -513,6 +544,9 @@ def main() -> int:
     p.add_argument("--month", help="YYYY-MM: run Repeat Purchase for this month (grain d)")
     p.add_argument("--last-month", action="store_true",
                    help="run Repeat Purchase for the PREVIOUS calendar month (monthly cron)")
+    p.add_argument("--lag-weeks", type=int, default=0,
+                   help="without --week: start this many weeks before the last completed "
+                        "Sun-Sat week (scheduled runs: the newest week is not published yet)")
     p.add_argument("--fallback-weeks", type=int, default=0,
                    help="if a grain returns 0 rows, step back up to this many BA weeks")
     args = p.parse_args()
@@ -542,16 +576,18 @@ def main() -> int:
         conn.close()
         return 1 if failed else 0
 
-    grains = [g.strip() for g in args.only.split(",")] if args.only else list(WEEKLY_GRAINS)
+    grains = [g.strip() for g in args.only.split(",")] if args.only else default_grains()
     for g in grains:
         if g not in WEEKLY_GRAINS:
             raise SystemExit(f"unknown grain {g!r}; choose from {list(WEEKLY_GRAINS)}")
 
-    base = date.fromisoformat(args.week) if args.week else _prior_ba_sunday()
+    base = _base_week(args.week, args.lag_weeks)
     if base.weekday() != 6:
         raise SystemExit("--week must be a SUNDAY (Brand Analytics weeks are Sun-Sat).")
 
     our_asins = set(_target_asins(args, conn))
+    print(f"    ba: {account()} account, grains {','.join(grains)}, "
+          f"{len(our_asins)} of our ASINs", flush=True)
 
     failures = 0
     landed = 0

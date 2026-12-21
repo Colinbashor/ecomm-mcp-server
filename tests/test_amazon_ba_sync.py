@@ -160,7 +160,7 @@ class TargetAsinsTests(unittest.TestCase):
         self.assertEqual(ba._target_asins(args, self.conn), ["B1", "B2"])
 
     def test_falls_back_when_neither_flag_given(self) -> None:
-        with patch.object(ba, "fallback_asins", return_value=["FB1"]):
+        with patch.object(ba, "default_asins", return_value=["FB1"]):
             args = argparse.Namespace(asins=None, asins_file=None)
             self.assertEqual(ba._target_asins(args, self.conn), ["FB1"])
 
@@ -392,6 +392,28 @@ class PriorBaSundayTests(unittest.TestCase):
         self.assertLess(wk + __import__("datetime").timedelta(days=6), date(2026, 7, 22))
 
 
+class HealthDefaultsTests(unittest.TestCase):
+    def test_vendor_grains_and_repeat_have_a_health_clock(self) -> None:
+        import warehouse_health as wh
+        platforms = {ba.WEEKLY_GRAINS[g][0] for g in ("search_terms", "market_basket")}
+        platforms.add("ba_repeat")
+        self.assertLessEqual(platforms, set(wh.DEFAULT_STATUS_PLATFORMS))
+
+
+class BaseWeekTests(unittest.TestCase):
+    def test_lag_steps_back_from_the_last_completed_week(self) -> None:
+        # Sunday 2026-12-20 06:00 (a weekly scheduled run): the last completed
+        # week is 12-13..12-19, unpublished; lag 1 asks for 12-06.
+        self.assertEqual(ba._base_week(None, 0, date(2026, 12, 20)), date(2026, 12, 13))
+        self.assertEqual(ba._base_week(None, 1, date(2026, 12, 20)), date(2026, 12, 6))
+
+    def test_explicit_week_ignores_lag(self) -> None:
+        self.assertEqual(ba._base_week("2026-11-29", 3), date(2026, 11, 29))
+
+    def test_negative_lag_is_treated_as_zero(self) -> None:
+        self.assertEqual(ba._base_week(None, -2, date(2026, 12, 20)), date(2026, 12, 13))
+
+
 class RunGrainFallbackTests(unittest.TestCase):
     def setUp(self) -> None:
         self.conn = sqlite3.connect(":memory:")
@@ -453,6 +475,20 @@ class MainGrainValidationTests(unittest.TestCase):
              patch("sqlite3.connect", return_value=sqlite3.connect(":memory:")):
             with self.assertRaises(SystemExit):
                 ba.main()
+
+
+class DefaultGrainsTests(unittest.TestCase):
+    def test_vendor_skips_search_catalog(self) -> None:
+        with patch.dict(os.environ, {"SPAPI_BA_ACCOUNT": "vendor"}):
+            self.assertEqual(ba.default_grains(), ["search_terms", "market_basket"])
+
+    def test_seller_runs_all_three(self) -> None:
+        with patch.dict(os.environ, {"SPAPI_BA_ACCOUNT": "seller"}):
+            self.assertEqual(ba.default_grains(),
+                             ["search_catalog", "search_terms", "market_basket"])
+
+    def test_every_grain_has_a_report_type(self) -> None:
+        self.assertEqual(set(ba.GRAIN_REPORT_TYPES), set(ba.WEEKLY_GRAINS))
 
 
 if __name__ == "__main__":

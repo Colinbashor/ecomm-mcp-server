@@ -285,7 +285,10 @@ class ConfigTests(unittest.TestCase):
                    "flexport_inbounds_sync.py", "merchant_center_sync.py",
                    "tiktok_affiliate_sync.py", "catalog_sync.py",
                    # pending AMC executions are resumed by id on the next run
-                   "amc_runner.py"}
+                   "amc_runner.py",
+                   # 75 = a day / week Amazon has not published yet, recorded in
+                   # coverage and asked again next run
+                   "amazon_vendor_sync.py", "amazon_vendor_kiosk_sync.py"}
         for pipeline in pipeline_runner.load_config(
                 pipeline_runner.EXAMPLE_CONFIG).values():
             for step in pipeline.steps:

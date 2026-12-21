@@ -56,7 +56,9 @@ warehouse/
   db.py                connection helpers, WAL, migrations
   schema.sql           the shared core tables
   connectors/          the 6 that write shared `orders` / `ad_metrics`
-  brand_analytics.py   shared Amazon report runner
+  brand_analytics.py   shared Amazon report runner (seller or vendor token: SPAPI_BA_ACCOUNT)
+  amazon_vendor.py     Vendor Central token + report plumbing (SPAPI_VENDOR_REFRESH_TOKEN)
+  vendor_agreements.py reads your local, gitignored vendor_agreements.json
   search_term_class.py brand / competitor / non-brand rules (your local search_term_classes.json)
   product_keys.py      sku_key / match_key normalization (catalog_sync.py + product_lookup)
   notify.py            optional Slack / Google Chat / email notifications

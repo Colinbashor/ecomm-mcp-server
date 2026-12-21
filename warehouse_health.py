@@ -263,6 +263,21 @@ DEFAULT_STATUS_PLATFORMS: dict[str, int] = {
     "amazon_awd": STALE_RUN_DAYS,
     "tiktok_fbt": STALE_RUN_DAYS,
     "amazon_returns": STALE_RUN_DAYS,
+    # amazon_vendor_sync.py (one platform per report) + amazon_vendor_po_sync.py.
+    # PO history is held only ~5 months upstream: a stalled PO sync loses it.
+    "amazon_vendor_sales": STALE_RUN_DAYS,
+    "amazon_vendor_traffic": STALE_RUN_DAYS,
+    "amazon_vendor_inventory": STALE_RUN_DAYS,
+    "amazon_vendor_net_ppm": STALE_RUN_DAYS,
+    "amazon_vendor_po": STALE_RUN_DAYS,
+    # amazon_vendor_remittance_sync.py: payments + deductions; upstream keeps
+    # one year only, so a stalled sync loses the old end for good.
+    "amazon_vendor_remittance": STALE_RUN_DAYS,
+    # amazon_vendor_forecast_sync.py: Amazon serves only the LATEST forecast,
+    # so every generation a stalled sync misses is gone.
+    "amazon_vendor_forecast": STALE_RUN_DAYS,
+    # amazon_vendor_kiosk_sync.py: Data Kiosk weekly per-ASIN analytics.
+    "amazon_vendor_kiosk": STALE_RUN_DAYS,
     "flexport": STALE_RUN_DAYS,
     "flexport_orders": STALE_RUN_DAYS,
     "flexport_returns": STALE_RUN_DAYS,
@@ -347,6 +362,9 @@ DEFAULT_STATUS_PLATFORMS: dict[str, int] = {
     "ba_search_terms": 9,
     "ba_search_catalog": 9,
     "ba_market_basket": 9,
+    # Repeat Purchase is monthly data, but a weekly pipeline may re-pull it
+    # every week; raise it in health.json if you run it monthly only.
+    "ba_repeat": 9,
     "amazon_rank": 9,
     "amazon_economics": 9,
     "amazon_traffic": 9,
@@ -366,6 +384,15 @@ _FRESHNESS_DEFAULTS: list[dict[str, Any]] = [
      "sql": "SELECT MAX(date) FROM ad_metrics WHERE platform='meta'"},
     {"name": "amazon_ads", "platform": "amazon", "max_age_days": 3,
      "sql": "SELECT MAX(date) FROM ad_metrics WHERE platform='amazon'"},
+    # Vendor retail analytics publish ~3 days behind (Friday's data on the
+    # following Monday): 6 days = one missed publication plus the lag. Reads
+    # the newest day the coverage table records COMPLETE (the data's own
+    # date, never synced_at); the report tables' DDL is generated, so the
+    # coverage table is the one this repo creates literally.
+    {"name": "amazon_vendor_sales", "platform": "amazon_vendor_sales",
+     "max_age_days": 6,
+     "sql": "SELECT MAX(date) FROM amazon_vendor_coverage "
+            "WHERE report='sales' AND status='complete'"},
     # event_date is the profile's time zone; the nightly window reaches 3 days back.
     {"name": "amazon_ads_history", "platform": "amazon_ads_history", "max_age_days": 3,
      "sql": "SELECT MAX(event_date) FROM amazon_ads_history_events"},

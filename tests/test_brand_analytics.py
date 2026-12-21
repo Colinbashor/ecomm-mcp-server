@@ -6,13 +6,16 @@ check_ba_report's PENDING/DONE/CANCELLED/FATAL mapping, fetch_ba_records'
 records_key handling), run_ba_report's terminal-state dispatch
 (DONE/CANCELLED/FATAL/timeout), the flat-memory streaming JSON reader
 (top-level-array detection, chunk-boundary splitting, gzip vs. plain-text
-bodies), and await_ba_report's terminal-state dispatch.
+bodies), await_ba_report's terminal-state dispatch, and the account switch
+(SPAPI_BA_ACCOUNT: which token, which report types the vendor account refuses
+up front, and where default ASINs come from).
 """
 from __future__ import annotations
 
 import gzip
 import io
 import os
+import sqlite3
 import unittest
 from datetime import date
 from unittest.mock import patch
@@ -268,8 +271,13 @@ class StreamBaRecordsTests(unittest.TestCase):
         compressed = gzip.compress(raw)
 
         class _MetaResp:
+            status_code = 200
+
             def json(self):
                 return {"url": "https://example.com/doc.json.gz"}
+
+            def raise_for_status(self):
+                pass
 
         class _StreamResp:
             status_code = 200
@@ -288,6 +296,51 @@ class StreamBaRecordsTests(unittest.TestCase):
             fake_requests.get.side_effect = [_MetaResp(), _StreamResp()]
             records = list(ba.stream_ba_records("doc1"))
         self.assertEqual(records, [{"asin": "Z"}])
+
+
+    def test_waits_out_a_throttled_document_lookup(self) -> None:
+        class _Resp:
+            def __init__(self, code, payload=None, body=b""):
+                self.status_code, self.payload, self.body = code, payload, body
+
+            def json(self):
+                return self.payload
+
+            def raise_for_status(self):
+                if self.status_code >= 400:
+                    raise RuntimeError(self.status_code)
+
+            def iter_content(self, chunk_size):
+                yield self.body
+
+        throttled = _Resp(429, {"errors": [{"code": "QuotaExceeded"}]})
+        meta = _Resp(200, {"url": "https://example.com/doc.json"})
+        stream = _Resp(200, body=b'{"data": [{"asin": "Q"}]}')
+        with patch.object(ba, "_host", return_value="https://host"), \
+             patch.object(ba, "_access_token", return_value="t"), \
+             patch.object(ba.time, "sleep") as slept, \
+             patch.object(ba, "requests") as fake_requests:
+            fake_requests.get.side_effect = [throttled, throttled, meta, stream]
+            records = list(ba.stream_ba_records("doc1"))
+        self.assertEqual(records, [{"asin": "Q"}])
+        self.assertEqual(slept.call_count, 2)
+
+    def test_a_document_without_url_is_a_clear_error(self) -> None:
+        class _Resp:
+            status_code = 200
+
+            def json(self):
+                return {"reportDocumentId": "doc1"}
+
+            def raise_for_status(self):
+                pass
+
+        with patch.object(ba, "_host", return_value="https://host"), \
+             patch.object(ba, "_access_token", return_value="t"), \
+             patch.object(ba, "requests") as fake_requests:
+            fake_requests.get.return_value = _Resp()
+            with self.assertRaisesRegex(RuntimeError, "has no url"):
+                list(ba.stream_ba_records("doc1"))
 
 
 class AwaitBaReportTests(unittest.TestCase):
@@ -316,6 +369,90 @@ class AwaitBaReportTests(unittest.TestCase):
              patch.object(ba.time, "time", side_effect=[0.0, 100.0]):
             with self.assertRaises(TimeoutError):
                 ba.await_ba_report("r1", timeout_min=1)
+
+class AccountTests(unittest.TestCase):
+    """SPAPI_BA_ACCOUNT picks the token; seller is the default."""
+
+    SQP = "GET_BRAND_ANALYTICS_SEARCH_QUERY_PERFORMANCE_REPORT"
+    SCP = "GET_BRAND_ANALYTICS_SEARCH_CATALOG_PERFORMANCE_REPORT"
+    TERMS = "GET_BRAND_ANALYTICS_SEARCH_TERMS_REPORT"
+
+    def _env(self, value: str | None):
+        env = {k: v for k, v in os.environ.items() if k != ba.ACCOUNT_ENV}
+        if value is not None:
+            env[ba.ACCOUNT_ENV] = value
+        return patch.dict(os.environ, env, clear=True)
+
+    def test_unset_means_seller(self) -> None:
+        with self._env(None):
+            self.assertEqual(ba.account(), "seller")
+
+    def test_blank_means_seller_and_value_is_case_insensitive(self) -> None:
+        with self._env(""):
+            self.assertEqual(ba.account(), "seller")
+        with self._env(" Vendor "):
+            self.assertEqual(ba.account(), "vendor")
+
+    def test_unknown_value_raises(self) -> None:
+        with self._env("both"), self.assertRaises(ValueError):
+            ba.account()
+
+    def test_vendor_token_used_on_vendor_account(self) -> None:
+        with self._env("vendor"), \
+             patch.object(ba.amazon_vendor, "access_token", return_value="V") as v, \
+             patch.object(ba.amazon_orders, "_access_token", return_value="S") as s:
+            self.assertEqual(ba._access_token(), "V")
+        v.assert_called_once()
+        s.assert_not_called()
+
+    def test_seller_token_used_on_seller_account(self) -> None:
+        with self._env("seller"), \
+             patch.object(ba.amazon_vendor, "access_token", return_value="V") as v, \
+             patch.object(ba.amazon_orders, "_access_token", return_value="S"):
+            self.assertEqual(ba._access_token(), "S")
+        v.assert_not_called()
+
+    def test_vendor_refuses_sqp_and_search_catalog_only(self) -> None:
+        with self._env("vendor"):
+            self.assertFalse(ba.available(self.SQP))
+            self.assertFalse(ba.available(self.SCP))
+            self.assertTrue(ba.available(self.TERMS))
+        with self._env("seller"):
+            self.assertTrue(ba.available(self.SQP))
+            self.assertTrue(ba.available(self.SCP))
+
+    def test_create_refuses_unavailable_report_without_any_request(self) -> None:
+        with self._env("vendor"), patch.object(ba.requests, "post") as post, \
+             patch.object(ba, "_access_token") as tok:
+            with self.assertRaises(ba.BAReportFatal) as cm:
+                ba.create_ba_report(self.SQP, date(2026, 11, 29))
+        self.assertIn("not available to vendors", str(cm.exception))
+        post.assert_not_called()
+        tok.assert_not_called()
+
+
+class DefaultAsinsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.conn = sqlite3.connect(":memory:")
+
+    def tearDown(self) -> None:
+        self.conn.close()
+
+    def test_vendor_reads_vendor_catalog(self) -> None:
+        self.conn.execute("CREATE TABLE amazon_vendor_catalog (asin TEXT PRIMARY KEY)")
+        self.conn.executemany("INSERT INTO amazon_vendor_catalog VALUES (?)",
+                              [("B2",), ("B1",), ("",)])
+        with patch.dict(os.environ, {ba.ACCOUNT_ENV: "vendor"}):
+            self.assertEqual(ba.default_asins(self.conn), ["B1", "B2"])
+
+    def test_vendor_without_catalog_table_is_empty(self) -> None:
+        with patch.dict(os.environ, {ba.ACCOUNT_ENV: "vendor"}):
+            self.assertEqual(ba.default_asins(self.conn), [])
+
+    def test_seller_uses_rank_sync_fallback(self) -> None:
+        with patch.dict(os.environ, {ba.ACCOUNT_ENV: "seller"}), \
+             patch("amazon_rank_sync.fallback_asins", return_value=["SKU1"]):
+            self.assertEqual(ba.default_asins(self.conn), ["SKU1"])
 
 
 if __name__ == "__main__":

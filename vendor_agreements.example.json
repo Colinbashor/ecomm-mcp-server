@@ -1,0 +1,62 @@
+{
+  "_comment": "Template for vendor_agreements.json (gitignored): your Amazon Vendor Central funding agreements. The real terms are Amazon confidential under the vendor agreement, so they live only in the local, untracked vendor_agreements.json. Every value below is a placeholder. Schema and meaning: docs/amazon-vendor-agreements.md. Load with warehouse/vendor_agreements.py, which validates it.",
+  "agreements": [
+    {
+      "id": "EXAMPLE-COOP",
+      "kind": "accrual",
+      "title": "Example - 5.0% - Accrual (Co-op Activities)",
+      "rate_pct": 5.0,
+      "basis": "net_receipts_cost",
+      "start": "2026-01-01",
+      "end": "2026-12-31",
+      "auto_renew": true,
+      "settlement": "deduct_from_payment",
+      "cadence": "monthly",
+      "dispute_window": "N days from the payment statement",
+      "vendor_codes": ["VENDOR1"]
+    },
+    {
+      "id": "EXAMPLE-FREIGHT",
+      "kind": "accrual",
+      "title": "Example - 2.5% - Accrual (Freight Allowance)",
+      "rate_pct": 2.5,
+      "basis": "total_receipts_cost",
+      "start": "2026-01-01",
+      "end": "2026-12-31",
+      "auto_renew": true,
+      "settlement": "deduct_from_payment",
+      "cadence": "monthly",
+      "dispute_window": "N days from the payment statement",
+      "vendor_codes": ["VENDOR1"]
+    },
+    {
+      "id": "EXAMPLE-SNS",
+      "kind": "promo_funding",
+      "title": "Example - Subscribe & Save",
+      "basis": "actual_promo_activity",
+      "start": "2026-01-01",
+      "end": "2026-12-31",
+      "auto_renew": true,
+      "settlement": "deduct_from_payment",
+      "cadence": "on_invoice",
+      "dispute_window": "N days from the invoice",
+      "vendor_codes": ["VENDOR1"],
+      "product_groups": ["Grocery"]
+    },
+    {
+      "id": "EXAMPLE-COSTSUPPORT",
+      "kind": "margin_guarantee",
+      "title": "Example - 30.0% of Net PPM - Cost Support",
+      "guaranteed_net_ppm_pct": 30.0,
+      "basis": "net_ppm",
+      "start": "2026-01-01",
+      "end": "2026-03-31",
+      "auto_renew": false,
+      "settlement": "deduct_from_payment",
+      "cadence": "quarterly",
+      "dispute_window": "N days from the invoice",
+      "vendor_codes": ["VENDOR1"],
+      "asins": ["B000EXAMPLE"]
+    }
+  ]
+}

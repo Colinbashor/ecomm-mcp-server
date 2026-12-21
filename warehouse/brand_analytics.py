@@ -55,9 +55,26 @@ TWO CALLING STYLES:
     once per report. run_ba_report is implemented on top of these, so both
     calling styles share one code path.
 
-Auth/host/marketplace come from the same SPAPI_* env vars and access-token
-helper used by warehouse/connectors/amazon_orders.py and the other Amazon
-connectors in this project.
+WHICH ACCOUNT'S TOKEN (verified live 2026-12-16): Brand Analytics belongs to
+whichever SP-API account holds the brand in Brand Registry. The default is the
+seller token (`SPAPI_REFRESH_TOKEN`). A brand registered to a VENDOR Central
+account sets `SPAPI_BA_ACCOUNT=vendor` to use the vendor token
+(`SPAPI_VENDOR_REFRESH_TOKEN`, via warehouse/amazon_vendor.py): on such a
+brand every BA report requested with the seller token comes back FATAL with
+the generic "client error" message.
+
+What the vendor token can pull (probed 2026-12-16, US marketplace):
+  * Top Search Terms, Market Basket, Repeat Purchase: DONE with data.
+  * Search Query Performance and Search Catalog Performance: FATAL, "This API
+    is not available to vendors." `create_ba_report` refuses these two up
+    front on the vendor account (BAReportFatal) instead of queueing a report
+    that is certain to fail. Vendors can only download them from the Vendor
+    Central website.
+  * Alternate Purchase and Item Comparison: FATAL, "This report is now
+    deprecated" (for every account, not just vendors). Not used here.
+
+Host and marketplace come from SPAPI_REGION / SPAPI_MARKETPLACE_ID, shared by
+every Amazon connector in this project.
 """
 from __future__ import annotations
 
@@ -70,7 +87,9 @@ from datetime import date, timedelta
 
 import requests
 
-from warehouse.connectors.amazon_orders import HOSTS, _access_token
+from warehouse import amazon_vendor
+from warehouse.connectors import amazon_orders
+from warehouse.connectors.amazon_orders import HOSTS
 
 # Poll cadence. BA reports commonly sit 15-25 min in queue; poll well past that
 # before declaring a timeout — Amazon's report queue can run 30-45+ min when
@@ -85,6 +104,57 @@ CREATE_SPACING_SEC = 5
 # under the burst bucket or it trades queue waits for 429s. Exposed as
 # guidance for batch callers.
 CREATE_BURST_LIMIT = 15
+
+
+# Which SP-API account's token BA calls use: "seller" (default) or "vendor". See the module docstring's WHICH ACCOUNT'S TOKEN section.
+ACCOUNT_ENV = "SPAPI_BA_ACCOUNT"
+ACCOUNTS = ("vendor", "seller")
+# Report types Amazon refuses for vendors ("This API is not available to
+# vendors", verified 2026-12-16).
+VENDOR_UNAVAILABLE = frozenset({
+    "GET_BRAND_ANALYTICS_SEARCH_QUERY_PERFORMANCE_REPORT",
+    "GET_BRAND_ANALYTICS_SEARCH_CATALOG_PERFORMANCE_REPORT",
+})
+
+
+def account() -> str:
+    """The account BA calls run as: SPAPI_BA_ACCOUNT, default 'seller'."""
+    value = (os.environ.get(ACCOUNT_ENV) or "seller").strip().lower()
+    if value not in ACCOUNTS:
+        raise ValueError(f"{ACCOUNT_ENV}={value!r}; expected one of {ACCOUNTS}")
+    return value
+
+
+def available(report_type: str) -> bool:
+    """False when Amazon refuses this report type for the configured account."""
+    return not (account() == "vendor" and report_type in VENDOR_UNAVAILABLE)
+
+
+def _access_token() -> str:
+    """LWA access token for the account that holds Brand Analytics."""
+    if account() == "vendor":
+        return amazon_vendor.access_token()
+    return amazon_orders._access_token()
+
+
+def default_asins(conn) -> list[str]:
+    """"Our" ASINs when a caller passes no --asins / --asins-file.
+
+    Vendor account: every ASIN in amazon_vendor_catalog (written by
+    amazon_vendor_kiosk_sync.py), the vendor's real 1P catalog. Seller
+    account: amazon_rank_sync.fallback_asins(), the weak seller-SKU fallback.
+    Returns [] if the source table is missing or empty.
+    """
+    if account() == "vendor":
+        try:
+            rows = conn.execute(
+                "SELECT asin FROM amazon_vendor_catalog "
+                "WHERE asin IS NOT NULL AND asin <> '' ORDER BY asin").fetchall()
+        except Exception:  # noqa: BLE001 - sqlite3.OperationalError: no such table
+            return []
+        return [r[0] for r in rows]
+    from amazon_rank_sync import fallback_asins  # seller path only
+    return fallback_asins(conn)
 
 
 class BAReportCancelled(Exception):
@@ -161,6 +231,11 @@ def create_ba_report(report_type: str, week_sunday: date | None,
     Retries a 429 (createReport's throttle bucket) rather than raising, so a
     batch caller that outruns the throttle waits instead of losing the batch.
     """
+    if not available(report_type):
+        raise BAReportFatal(
+            f"{report_type} is not available to vendors (Amazon refuses it for "
+            f"the vendor account; download it from Vendor Central instead). "
+            f"No report was requested.")
     host = _host()
     start, end = _window(period, week_sunday, month_start, month_end)
     body: dict = {
@@ -374,8 +449,19 @@ def stream_ba_records(doc_id: str):
     """Yield a finished report document's records one at a time (flat memory)."""
     host = _host()
     headers = {"x-amz-access-token": _access_token()}
-    doc = requests.get(f"{host}/reports/2021-06-30/documents/{doc_id}",
-                       headers=headers, timeout=60).json()
+    # getReportDocument is throttled hard (burst 15, then 1/min): a 429 here
+    # returns an error body with no "url" (seen 2026-12-21 during a monthly
+    # backfill), so wait it out rather than failing the month.
+    for attempt in range(6):
+        resp = requests.get(f"{host}/reports/2021-06-30/documents/{doc_id}",
+                            headers=headers, timeout=60)
+        if resp.status_code != 429:
+            break
+        time.sleep(min(60, 10 * 2 ** attempt))
+    resp.raise_for_status()
+    doc = resp.json()
+    if "url" not in doc:
+        raise RuntimeError(f"report document {doc_id} has no url (HTTP {resp.status_code})")
     r = requests.get(doc["url"], timeout=300, stream=True)
     r.raise_for_status()
     binary = io.BufferedReader(_ChunkReader(r.iter_content(1 << 16)))

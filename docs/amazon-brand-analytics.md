@@ -1,8 +1,25 @@
 # Amazon Brand Analytics
 
-For brand-registered sellers: Search Query Performance, Search Catalog
-Performance, Top Search Terms, Market Basket Analysis (frequently
-co-purchased products), and Repeat Purchase Behavior.
+For the account that holds the brand in Brand Registry: Search Query
+Performance, Search Catalog Performance, Top Search Terms, Market Basket
+Analysis (frequently co-purchased products), and Repeat Purchase Behavior.
+
+**Brand registered to a Vendor Central account?** Set `SPAPI_BA_ACCOUNT=vendor`
+(below). On a vendor-registered brand, every report requested with the seller
+token FATALs with the generic "A client error occurred…" message. Probed with
+a vendor token on 2026-12-16 (US):
+
+| Report | Vendor token | Script / table |
+|---|---|---|
+| Top Search Terms | DONE | `amazon_ba_sync.py` → `amazon_ba_search_terms` |
+| Market Basket | DONE | `amazon_ba_sync.py` → `amazon_ba_market_basket` |
+| Repeat Purchase | DONE | `amazon_ba_sync.py --month` → `amazon_ba_repeat_purchase` |
+| Search Query Performance | FATAL "This API is not available to vendors" | refused up front |
+| Search Catalog Performance | FATAL, same message | grain skipped by default |
+| Alternate Purchase, Item Comparison | FATAL "This report is now deprecated" (every account) | not used |
+
+Vendors can see SQP and Search Catalog Performance only on the Vendor Central
+website (manual download); nothing here imports that file.
 
 **Scripts:** `amazon_sqp_sync.py`, `amazon_ba_sync.py`, `amazon_ba_backfill.py`
 (standalone)
@@ -14,8 +31,17 @@ three scripts build on (the backfill indirectly, by calling
 
 ## Setup
 
-Requires a **brand-registered** seller account. Reuses the same `SPAPI_*`
-credentials as [Amazon Seller](amazon-seller.md) — no new variables needed.
+Uses the token of the account that holds the brand, chosen by
+`SPAPI_BA_ACCOUNT`:
+
+| `SPAPI_BA_ACCOUNT` | Token | Notes |
+|---|---|---|
+| unset, blank or `seller` | `SPAPI_REFRESH_TOKEN` ([Amazon Seller](amazon-seller.md#setup)) | all five reports |
+| `vendor` | `SPAPI_VENDOR_REFRESH_TOKEN`, via `warehouse/amazon_vendor.py` ([Amazon Vendor](amazon-vendor.md#setup)) | SQP and Search Catalog Performance are refused up front: `create_ba_report` raises `BAReportFatal` without calling Amazon |
+| anything else | — | `ValueError` on the first call |
+
+`SPAPI_CLIENT_ID`, `SPAPI_CLIENT_SECRET`, `SPAPI_MARKETPLACE_ID` and
+`SPAPI_REGION` are shared with the other Amazon scripts.
 
 Optional: create `brand_watchlist.yaml` in the project root to flag search
 terms containing your own or a competitor's brand name (used by
@@ -46,16 +72,22 @@ All three scripts take your ASINs via `--asins` (comma-separated) or
 - `amazon_ba_sync.py` and `amazon_ba_backfill.py` use it to **flag** a
   term or pair as involving your own catalog (`match_reason = 'ours'`).
 
-If you omit both flags, they fall back to
-`amazon_rank_sync.fallback_asins()`. That returns distinct **seller SKUs**
-from `amazon_fulfilled_shipments`, not ASINs, so SQP requests will mostly
-miss and `ours` matching will effectively find nothing. Treat it as a
-smoke-test convenience only and pass real ASINs for any actual run.
+If you omit both flags, `amazon_ba_sync.py` and `amazon_ba_backfill.py` use
+`brand_analytics.default_asins()`. On the **seller** account (the default) that
+is `amazon_rank_sync.fallback_asins()`, which returns distinct **seller SKUs**
+from `amazon_fulfilled_shipments`, not ASINs, so `ours` matching will
+effectively find nothing: pass real ASINs for any actual run. On the
+**vendor** account it is every ASIN in `amazon_vendor_catalog` (written by
+`amazon_vendor_kiosk_sync.py`), the real catalog, so no flag is needed.
+`amazon_sqp_sync.py` and `amazon_search_terms_monthly.py` still use
+`fallback_asins()` directly.
 
 ```bash
 python amazon_sqp_sync.py --asins-file asins.txt   # Search Query Performance
 python amazon_ba_sync.py --asins-file asins.txt    # Search Catalog Performance, Top Search Terms,
                                                     # Market Basket Analysis
+python amazon_ba_sync.py                           # vendor account: Top Search Terms + Market Basket,
+                                                    # "ours" = amazon_vendor_catalog
 python amazon_ba_sync.py --month 2026-06           # Repeat Purchase Behavior (no ASINs needed)
 ```
 
@@ -66,6 +98,7 @@ Flags on both `amazon_sqp_sync.py` and `amazon_ba_sync.py`:
 | `--week YYYY-MM-DD` | The **Sunday** that starts the BA week (default: last completed Sun–Sat). Any other weekday is rejected. |
 | `--weeks N` | Walk back N BA weeks from `--week` (default 1). |
 | `--fallback-weeks N` | Step back up to N earlier weeks when the requested week yields nothing (default 0). See the caveat below. |
+| `--lag-weeks N` | `amazon_ba_sync.py` only. Without `--week`, start N weeks before the last completed Sun–Sat week (default 0). For scheduled runs: on a Sunday morning the week that ended hours ago is unpublished and comes back `FATAL`, which `--fallback-weeks` does not step past. |
 
 `--fallback-weeks` behaves differently in the two scripts:
 
@@ -82,7 +115,7 @@ Flags on both `amazon_sqp_sync.py` and `amazon_ba_sync.py`:
 
 | Flag | Meaning |
 |---|---|
-| `--only search_catalog,search_terms,market_basket` | Run a subset of the weekly grains (default: all three). The module docstring recommends running `search_terms` **alone**, because it is market-wide and large. |
+| `--only search_catalog,search_terms,market_basket` | Run a subset of the weekly grains. Default: every grain the account can pull (seller: all three; vendor: `search_terms,market_basket`). Naming `search_catalog` on the vendor account logs an `error` for that grain without requesting a report. The module docstring recommends running `search_terms` **alone**, because it is market-wide and large. |
 | `--month YYYY-MM` / `--last-month` | Run **only** Repeat Purchase for that month and exit. Weekly grains are skipped in this mode, and `--month` wins if both are given. |
 
 `amazon_sqp_sync.py` only:
@@ -206,6 +239,11 @@ the four `amazon_ba_search_catalog`/`amazon_ba_search_terms`/
 to match. If you're pulling both tables into the same query or dashboard,
 don't assume a shared scale without checking — an easy 100x mistake if you
 copy a formula from one table to the other.
+
+**`getReportDocument` throttles hard** (burst 15, then about 1 a minute). A
+429 there returns an error body with no `url` (seen 2026-12-21 during a
+monthly backfill), so `stream_ba_records` waits out up to six 429s before
+failing, and raises a clear error if a 200 still carries no `url`.
 
 ## Tests
 

@@ -7,6 +7,9 @@ credentials.json
 meta_targeting_rules.json
 *service-account*.json
 certs/
+# Amazon vendor funding agreements: Amazon confidential under the vendor
+# agreement. vendor_agreements.example.json is the template.
+vendor_agreements.json
 # local state written at runtime: allowed_hosts.txt names your internal
 # hostnames; the overrides file is per-deployment sample-limit state
 allowed_hosts.txt

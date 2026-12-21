@@ -202,6 +202,34 @@ Page: [amazon-brand-analytics.md](amazon-brand-analytics.md). Market-wide search
 | `amazon_sqp` | `amazon_sqp_sync.py` | `week_start`, `asin`, `search_query` | `week_start` |  |
 | `amazon_sqp_coverage` | `amazon_sqp_sync.py` | `week_start`, `asin` | `week_start` | coverage |
 
+## Amazon Vendor Central (1P)
+
+Page: [amazon-vendor.md](amazon-vendor.md). Amazon's retail sales of stock it bought from you, the purchase orders behind them, and what Amazon paid you net of deductions (`amazon_vendor_remittance*`: sum `amount_paid`, never `total_amount`, across payments), Amazon's demand forecast (one generation per snapshot: never sum across `forecast_generation_date`), and Data Kiosk weekly analytics (use `amazon_vendor_kiosk_weekly_total` for account numbers: the ASIN rows cover only part of the units). **Never add these to `orders`, Shopify or seller numbers**, and never sum sales or inventory rows across `distributor_view` / `selling_program`: they are different measurements of overlapping sales. `*_total` tables are the report's own account-level aggregate, one row per day.
+
+| Table | Written by | Key | Time column | Kind |
+|---|---|---|---|---|
+| `amazon_vendor_coverage` | `amazon_vendor_sync.py` | `report`, `options_key`, `date` | `date` | coverage |
+| `amazon_vendor_inventory_daily` | `amazon_vendor_sync.py` | `date`, `asin`, `distributor_view`, `selling_program` | `date` |  |
+| `amazon_vendor_inventory_daily_total` | `amazon_vendor_sync.py` | `date`, `distributor_view`, `selling_program` | `date` |  |
+| `amazon_vendor_net_ppm_daily` | `amazon_vendor_sync.py` | `date`, `asin` | `date` |  |
+| `amazon_vendor_net_ppm_daily_total` | `amazon_vendor_sync.py` | `date` | `date` |  |
+| `amazon_vendor_po` | `amazon_vendor_po_sync.py` | `purchase_order_number` | `purchase_order_date` |  |
+| `amazon_vendor_po_coverage` | `amazon_vendor_po_sync.py` | `endpoint`, `filter_kind`, `window_start`, `window_end` | `window_start` | coverage |
+| `amazon_vendor_po_item_status` | `amazon_vendor_po_sync.py` | `purchase_order_number`, `item_sequence_number` | `po_last_updated` |  |
+| `amazon_vendor_po_items` | `amazon_vendor_po_sync.py` | `purchase_order_number`, `item_sequence_number` | — |  |
+| `amazon_vendor_catalog` | `amazon_vendor_kiosk_sync.py` | `asin` | `last_seen_week` | snapshot |
+| `amazon_vendor_forecast` | `amazon_vendor_forecast_sync.py` | `forecast_generation_date`, `selling_program`, `asin`, `week_start` | `forecast_generation_date` (as of), `week_start` (forecast week) | snapshot |
+| `amazon_vendor_kiosk_coverage` | `amazon_vendor_kiosk_sync.py` | `week_start` | `week_start` | coverage |
+| `amazon_vendor_kiosk_weekly` | `amazon_vendor_kiosk_sync.py` | `week_start`, `asin` | `week_start` |  |
+| `amazon_vendor_kiosk_weekly_total` | `amazon_vendor_kiosk_sync.py` | `week_start` | `week_start` |  |
+| `amazon_vendor_remittance` | `amazon_vendor_remittance_sync.py` | `unique_payment_id` | `payment_date` |  |
+| `amazon_vendor_remittance_coverage` | `amazon_vendor_remittance_sync.py` | `window_start`, `window_end` | `window_start` | coverage |
+| `amazon_vendor_remittance_lines` | `amazon_vendor_remittance_sync.py` | `unique_payment_id`, `line_no` | `invoice_issue_date` (payment date via the header) |  |
+| `amazon_vendor_sales_daily` | `amazon_vendor_sync.py` | `date`, `asin`, `distributor_view`, `selling_program` | `date` |  |
+| `amazon_vendor_sales_daily_total` | `amazon_vendor_sync.py` | `date`, `distributor_view`, `selling_program` | `date` |  |
+| `amazon_vendor_traffic_daily` | `amazon_vendor_sync.py` | `date`, `asin` | `date` |  |
+| `amazon_vendor_traffic_daily_total` | `amazon_vendor_sync.py` | `date` | `date` |  |
+
 ## Amazon Seller (SP-API)
 
 Page: [amazon-seller.md](amazon-seller.md). Inventory (FBA and AWD), returns, sales rank, fees, economics, traffic, event pulls, Voice of the Customer, listing quality. Retail orders themselves live in `orders`.
