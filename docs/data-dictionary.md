@@ -113,13 +113,78 @@ Page: [meta-ads.md](meta-ads.md). Ad-, creative- and video-level detail and the 
 
 ## Amazon Advertising
 
-Page: [amazon-ads.md](amazon-ads.md). Per-ASIN, keyword/target and search-term ad performance.
+Page: [amazon-ads.md](amazon-ads.md). Per-ASIN, keyword/target and search-term ad performance, the account's change history (`amazon_ads_history_*`), and daily snapshots of its structure and of Amazon's own bid and budget recommendations. Snapshot tables are current state only: never delete their rows.
 
 | Table | Written by | Key | Time column | Kind |
 |---|---|---|---|---|
 | `amazon_ad_products` | `amazon_ads_detail_sync.py` | `account_id`, `date`, `campaign_id`, `ad_group_id`, `asin` | `date` |  |
 | `amazon_ad_search_terms` | `amazon_ads_detail_sync.py` | `account_id`, `date`, `campaign_id`, `ad_group_id`, `search_term` | `date` |  |
 | `amazon_ad_targeting` | `amazon_ads_detail_sync.py` | `account_id`, `date`, `campaign_id`, `ad_group_id`, `targeting` | `date` |  |
+| `amazon_ads_ad_groups_snapshot` | `amazon_ads_structure_sync.py` | `account_id`, `snapshot_date`, `ad_product`, `ad_group_id` | `snapshot_date` | snapshot |
+| `amazon_ads_bid_recs_snapshot` | `amazon_ads_structure_sync.py` | `account_id`, `snapshot_date`, `campaign_id`, `ad_group_id`, `expression_type`, `expression_value`, `theme` | `snapshot_date` | snapshot |
+| `amazon_ads_budget_recs_snapshot` | `amazon_ads_structure_sync.py` | `account_id`, `snapshot_date`, `campaign_id` | `snapshot_date` | snapshot |
+| `amazon_ads_budget_rules_snapshot` | `amazon_ads_structure_sync.py` | `account_id`, `snapshot_date`, `rule_id` | `snapshot_date` | snapshot; empty without budget rules |
+| `amazon_ads_campaigns_snapshot` | `amazon_ads_structure_sync.py` | `account_id`, `snapshot_date`, `ad_product`, `campaign_id` | `snapshot_date` | snapshot |
+| `amazon_ads_history_coverage` | `amazon_ads_history_sync.py` | `account_id`, `from_ms`, `to_ms`, `event_type`, `batch_key` | `from_ms` | coverage |
+| `amazon_ads_history_events` | `amazon_ads_history_sync.py` | `account_id`, `timestamp_ms`, `entity_type`, `entity_id`, `change_type`, `previous_value`, `new_value` | `event_date` (profile time zone) | history; never delete |
+| `amazon_ads_negatives_snapshot` | `amazon_ads_structure_sync.py` | `account_id`, `snapshot_date`, `ad_product`, `level`, `kind`, `negative_id` | `snapshot_date` | snapshot |
+| `amazon_ads_portfolios_snapshot` | `amazon_ads_structure_sync.py` | `account_id`, `snapshot_date`, `portfolio_id` | `snapshot_date` | snapshot |
+| `amazon_ads_targets_snapshot` | `amazon_ads_structure_sync.py` | `account_id`, `snapshot_date`, `ad_product`, `kind`, `target_id` | `snapshot_date` | snapshot |
+
+## Amazon Marketing Cloud
+
+Page: [amazon-marketing-cloud.md](amazon-marketing-cloud.md). Aggregates from AMC's clean room, one row set per query per window. Never sum shopper counts across windows.
+
+| Table | Written by | Key | Time column | Kind |
+|---|---|---|---|---|
+| `amc_executions` | `amc_runner.py` | `execution_id` | `window_start` | coverage |
+| `amc_ad_type_overlap` | `amc_runner.py` (`amc_queries/ad_type_overlap.sql`) | `window_start`, `window_end`, `saw_sp`, `saw_sb`, `saw_sd` (not enforced) | `window_start` |  |
+| `amc_campaign_reach` | `amc_runner.py` (`amc_queries/campaign_reach.sql`) | `window_start`, `window_end`, `ad_product_type`, `campaign_id` (not enforced) | `window_start` |  |
+| `amc_ntb_by_campaign` | `amc_runner.py` (`amc_queries/ntb_by_campaign.sql`) | `window_start`, `window_end`, `ad_product_type`, `campaign_id` (not enforced) | `window_start` |  |
+| `amc_first_ad_to_purchase` | `amc_runner.py` (`amc_queries/first_ad_to_purchase.sql`) | `window_start`, `window_end`, `first_ad`, `first_class`, `lag_bucket`, `new_to_brand` (not enforced) | `window_start` |  |
+| `amc_branded_search_exposure` | `amc_runner.py` (`amc_queries/branded_search_exposure.sql`) | `window_start`, `window_end`, `exposure` (not enforced) | `window_start` |  |
+| `amc_time_to_conversion` | `amc_runner.py` (`amc_queries/time_to_conversion.sql`) | `window_start`, `window_end`, `ad_product_type`, `touch`, `lag_bucket` (not enforced) | `window_start` |  |
+| `amc_frequency_conversion` | `amc_runner.py` (`amc_queries/frequency_conversion.sql`) | `window_start`, `window_end`, `impression_bucket` (not enforced) | `window_start` |  |
+| `amc_ntb_by_search_term` | `amc_runner.py` (`amc_queries/ntb_by_search_term.sql`) | `window_start`, `window_end`, `customer_search_term` (not enforced) | `window_start` |  |
+| `amc_asin_cross_sell` | `amc_runner.py` (`amc_queries/asin_cross_sell.sql`) | `window_start`, `window_end`, `advertised_asin`, `purchased_asin` (not enforced) | `window_start` |  |
+| `amc_fsi_exposure_share` | `amc_runner.py` (`amc_queries/fsi_exposure_share.sql`) | `window_start`, `window_end`, `exposure_type`, `new_to_brand` (not enforced) | `window_start` |  |
+| `amc_repeat_purchase_cohorts` | `amc_runner.py` (`amc_queries/repeat_purchase_cohorts.sql`) | `window_start`, `window_end`, `first_year`, `first_month`, `ad_exposed` (365-day window) (not enforced) | `window_start` |  |
+| `amc_repurchase_interval` | `amc_runner.py` (`amc_queries/repurchase_interval.sql`) | `window_start`, `window_end`, `gap_bucket` (365-day window) (not enforced) | `window_start` |  |
+| `amc_store_traffic_by_ingress` | `amc_runner.py` (`amc_queries/store_traffic_by_ingress.sql`) | `window_start`, `window_end`, `ingress_type`, `channel`, `device_type` (not enforced) | `window_start` |  |
+| `amc_store_visitor_conversion` | `amc_runner.py` (`amc_queries/store_visitor_conversion.sql`) | `window_start`, `window_end`, `ingress_type` (not enforced) | `window_start` |  |
+| `amc_store_page_performance` | `amc_runner.py` (`amc_queries/store_page_performance.sql`) | `window_start`, `window_end`, `store_name`, `page_id` (not enforced) | `window_start` |  |
+| `amc_store_asin_engagement` | `amc_runner.py` (`amc_queries/store_asin_engagement.sql`) | `window_start`, `window_end`, `asin`, `event_type`, `event_sub_type`, `widget_type` (not enforced) | `window_start` |  |
+| `amc_ntb_by_asin` | `amc_runner.py` (`amc_queries/ntb_by_asin.sql`) | `window_start`, `window_end`, `tracked_asin` (not enforced) | `window_start` |  |
+| `amc_halo_by_campaign` | `amc_runner.py` (`amc_queries/halo_by_campaign.sql`) | `window_start`, `window_end`, `ad_product_type`, `campaign_id` (not enforced) | `window_start` |  |
+| `amc_funnel_by_exposure` | `amc_runner.py` (`amc_queries/funnel_by_exposure.sql`) | `window_start`, `window_end`, `event_category`, `event_subtype`, `exposure_type` (not enforced) | `window_start` |  |
+| `amc_first_touch_path` | `amc_runner.py` (`amc_queries/first_touch_path.sql`) | `window_start`, `window_end`, `first_touch`, `saw_sp`, `saw_sb`, `saw_sd` (not enforced) | `window_start` |  |
+| `amc_ntb_customer_value` | `amc_runner.py` (`amc_queries/ntb_customer_value.sql`) | `window_start`, `window_end`, `acquired_year`, `acquired_month` (365-day window) (not enforced) | `window_start` |  |
+| `amc_placement_performance` | `amc_runner.py` (`amc_queries/placement_performance.sql`) | `window_start`, `window_end`, `ad_product_type`, `placement_type` (not enforced) | `window_start` |  |
+| `amc_placement_conversion` | `amc_runner.py` (`amc_queries/placement_conversion.sql`) | `window_start`, `window_end`, `ad_product_type`, `placement_type`, `traffic_event_subtype` (not enforced) | `window_start` |  |
+| `amc_match_type_performance` | `amc_runner.py` (`amc_queries/match_type_performance.sql`) | `window_start`, `window_end`, `part`, `ad_product_type`, `match_type` (not enforced) | `window_start` |  |
+| `amc_subscribe_and_save` | `amc_runner.py` (`amc_queries/subscribe_and_save.sql`) | `window_start`, `window_end`, `asin`, `exposure_type` (not enforced) | `window_start` |  |
+| `amc_search_term_path` | `amc_runner.py` (`amc_queries/search_term_path.sql`) | `window_start`, `window_end`, `customer_search_term` (not enforced) | `window_start` |  |
+| `amc_search_path_split` | `amc_runner.py` (`amc_queries/search_path_split.sql`) | `window_start`, `window_end`, `path`, `seen_lag`, `new_to_brand` (not enforced) | `window_start` |  |
+| `amc_hour_of_day` | `amc_runner.py` (`amc_queries/hour_of_day.sql`) | `window_start`, `window_end`, `part`, `day_of_week`, `hour` (not enforced) | `window_start` |  |
+| `amc_buyer_segments_inmarket` | `amc_runner.py` (`amc_queries/buyer_segments_inmarket.sql`) | `window_start`, `window_end`, `segment_id`, `segment_name` (not enforced) | `window_start` |  |
+| `amc_buyer_segments_lifestyle` | `amc_runner.py` (`amc_queries/buyer_segments_lifestyle.sql`) | `window_start`, `window_end`, `segment_id`, `segment_name` (not enforced) | `window_start` |  |
+| `amc_term_class_performance` | `amc_runner.py` (`amc_queries/term_class_performance.sql`) | `window_start`, `window_end`, `part`, `ad_product_type`, `term_class` (not enforced) | `window_start` | needs search_term_classes.json |
+| `amc_term_class_by_placement` | `amc_runner.py` (`amc_queries/term_class_by_placement.sql`) | `window_start`, `window_end`, `part`, `ad_product_type`, `placement_type`, `match_type`, `term_class` (not enforced) | `window_start` | needs search_term_classes.json |
+| `amc_competitor_term_performance` | `amc_runner.py` (`amc_queries/competitor_term_performance.sql`) | `window_start`, `window_end`, `part`, `ad_product_type`, `competitor_brand` (not enforced) | `window_start` | needs search_term_classes.json |
+| `amc_competitor_term_products` | `amc_runner.py` (`amc_queries/competitor_term_products.sql`) | `window_start`, `window_end`, `competitor_brand`, `tracked_asin` (not enforced) | `window_start` | needs search_term_classes.json |
+
+## Search-term classes
+
+Page: [search-term-classes.md](search-term-classes.md). Brand / competitor / non-brand class for every search term in the warehouse, from your local rules file. No API calls.
+
+| Table | Written by | Key | Time column | Kind |
+|---|---|---|---|---|
+| `search_term_classes` | `search_term_class_views.py` | `search_term` | — | `target_brand` / `target_kind` for ASIN terms |
+| `amazon_ad_search_terms_classified` | `search_term_class_views.py` | — | `date` | view |
+| `google_search_terms_classified` | `search_term_class_views.py` | — | `date` | view |
+| `search_term_class_daily` | `search_term_class_views.py` | — | `date` | view |
+| `amc_ntb_by_search_term_classified` | `search_term_class_views.py` | — | `window_start` | view |
+| `amc_search_term_path_classified` | `search_term_class_views.py` | — | `window_start` | view |
 
 ## Amazon Brand Analytics
 

@@ -31,10 +31,16 @@
           ]
         },
         {
-          "description": "After the pulls: catalog_sync rebuilds product_xref, which also reads the order tables run_sync.py just refreshed.",
+          "description": "After the pulls: catalog_sync rebuilds product_xref, which also reads the order tables run_sync.py just refreshed; the Amazon Ads history picks its campaigns from the ad_metrics rows just pulled.",
           "steps": [
             {"script": "catalog_sync.py", "args": ["--days", "3"], "tolerate_pause": true,
-             "timeout_minutes": 120}
+             "timeout_minutes": 120},
+            {"script": "amazon_ads_history_sync.py", "args": ["--days", "3"], "timeout_minutes": 180,
+             "description": "Amazon Ads change history. Amazon keeps 90 days: a stalled step loses history for good."},
+            {"script": "amazon_ads_structure_sync.py", "timeout_minutes": 120,
+             "description": "Daily snapshot of Amazon Ads structure (bids, budgets, negatives) and Amazon's bid/budget recommendations. No backfill."},
+            {"script": "search_term_class_views.py",
+             "description": "Optional: brand / competitor / non-brand classes for every search term. Needs warehouse/search_term_classes.json (docs/search-term-classes.md); delete the step if you do not keep one."}
           ]
         },
         {
@@ -65,6 +71,14 @@
         [
           {"script": "tiktok_affiliate_sync.py", "args": ["orders", "--days", "60"],
            "tolerate_pause": true, "timeout_minutes": 120}
+        ],
+        [
+          {"script": "amc_runner.py", "args": ["run", "--period", "week"],
+           "tolerate_pause": true, "timeout_minutes": 120,
+           "description": "Optional: Amazon Marketing Cloud queries in amc_queries/ for the last full week. Exits 75 when an execution is still running; the next run resumes it instead of resubmitting. Delete the step if you have no AMC instance."},
+          {"script": "amc_runner.py", "args": ["run", "--period", "month"],
+           "tolerate_pause": true, "timeout_minutes": 120,
+           "description": "Optional: the month-tagged AMC queries; submits only after a month ends (loaded months are skipped)."}
         ],
         [
           {"script": "offsite_backup.py", "timeout_minutes": 180,

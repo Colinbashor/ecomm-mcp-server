@@ -1,0 +1,11 @@
+{
+  "_doc": "Fictional rules for the test suite (tests/conftest.py points warehouse.search_term_class at this file). Not your brand's list: that lives in warehouse/search_term_classes.json.",
+  "brand_name": "Acme",
+  "brand": ["acme", "acmee", "acme outdoors"],
+  "competitor": {
+    "Rivalco": ["rivalco", "rival ?co"],
+    "Northpeak": ["northpeak", "north peak"],
+    "Sco Labs": ["sco"]
+  },
+  "own_asins": ["B0TESTASN1"]
+}

@@ -57,10 +57,12 @@ warehouse/
   schema.sql           the shared core tables
   connectors/          the 6 that write shared `orders` / `ad_metrics`
   brand_analytics.py   shared Amazon report runner
+  search_term_class.py brand / competitor / non-brand rules (your local search_term_classes.json)
   product_keys.py      sku_key / match_key normalization (catalog_sync.py + product_lookup)
   notify.py            optional Slack / Google Chat / email notifications
   drive.py             in-place Google Sheet/Drive file replace with bounded retry
   net.py               shared retry: net.request() for requests calls, net.retry_call() for client libraries
+amc_runner.py          Amazon Marketing Cloud: runs amc_queries/*.sql, loads amc_<query> tables
 server.py              MCP server (7 read-only tools + opt-in Sheets write set; stdio, or --http)
 *_mutate.py            WRITE-capable ad-account scripts (google, meta, amazon); dry-run unless --execute
 tiktok_promotions.py   WRITE-capable TikTok Shop fixed-price promotions; dry-run unless --apply

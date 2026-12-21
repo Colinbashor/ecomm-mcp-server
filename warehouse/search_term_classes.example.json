@@ -1,0 +1,20 @@
+{
+  "_doc": "Copy to search_term_classes.json (gitignored) and edit. See warehouse/search_term_class.py and docs/search-term-classes.md. Lower-case whole-word regex fragments, no quotes or backslashes. brand is checked before competitor; competitor is {brand name: [patterns]}, the first brand that matches names the term. own_asins: python -m warehouse.search_term_class --refresh-asins",
+  "brand_name": "Acme",
+  "brand": [
+    "acme",
+    "acmee",
+    "acme outdoors"
+  ],
+  "competitor": {
+    "Rivalco": [
+      "rivalco",
+      "rival ?co"
+    ],
+    "Northpeak": [
+      "northpeak",
+      "north peak"
+    ]
+  },
+  "own_asins": []
+}

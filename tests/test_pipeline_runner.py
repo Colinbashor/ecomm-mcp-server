@@ -283,7 +283,9 @@ class ConfigTests(unittest.TestCase):
         empty channel or a report that never finished)."""
         allowed = {"flexport_orders_sync.py", "flexport_returns_sync.py",
                    "flexport_inbounds_sync.py", "merchant_center_sync.py",
-                   "tiktok_affiliate_sync.py", "catalog_sync.py"}
+                   "tiktok_affiliate_sync.py", "catalog_sync.py",
+                   # pending AMC executions are resumed by id on the next run
+                   "amc_runner.py"}
         for pipeline in pipeline_runner.load_config(
                 pipeline_runner.EXAMPLE_CONFIG).values():
             for step in pipeline.steps:

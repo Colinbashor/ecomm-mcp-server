@@ -11,6 +11,8 @@ certs/
 # hostnames; the overrides file is per-deployment sample-limit state
 allowed_hosts.txt
 reacher_sample_limit_overrides.json
+# your brand and competitor search-term rules (search_term_classes.example.json is the template)
+warehouse/search_term_classes.json
 
 # local data - a warehouse DB is not source code
 *.db

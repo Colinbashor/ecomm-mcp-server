@@ -9,7 +9,8 @@ campaign_type distinguishing SP/SB/SD.
 
 Access tokens last 1 hour; we refresh one from the refresh token per sync.
 HTTP 425 = a report with the same config is already running — reuse its id.
-v3 limits: <=31-day range per report, ~95-day lookback.
+v3 limits: <=31-day range per report (sync() splits longer ranges),
+~95-day lookback (SP; SB 60 days, verified 2026-12-17).
 
 If one ad product's report fails, the others still sync (partial results
 with a printed warning) — a bad SB column name must not kill SP data.
@@ -181,6 +182,18 @@ def run_report(host: str, headers: dict, body: dict) -> list[dict]:
     return json.loads(gzip.GzipFile(fileobj=io.BytesIO(dl.content)).read())
 
 
+def chunks(start_date: str, end_date: str):
+    """Split [start, end] (inclusive dates) into <=31-day windows, the v3
+    per-report limit. A longer single request is refused with a 400, which is
+    what the weekly 35-day re-pull would otherwise send."""
+    from datetime import date, timedelta
+    lo, hi = date.fromisoformat(start_date), date.fromisoformat(end_date)
+    while lo <= hi:
+        nxt = min(hi, lo + timedelta(days=30))
+        yield lo.isoformat(), nxt.isoformat()
+        lo = nxt + timedelta(days=1)
+
+
 def sync(start_date: str, end_date: str) -> list[dict]:
     host = REGION_HOSTS[os.environ.get("AMAZON_ADS_REGION", "NA")]
     headers = {
@@ -192,15 +205,16 @@ def sync(start_date: str, end_date: str) -> list[dict]:
 
     rows: list[dict] = []
     failures: list[str] = []
-    for ad_product, report_type, conv_col, rev_col in AD_PRODUCTS:
-        try:
-            got = _pull_report(host, headers, start_date, end_date,
-                               ad_product, report_type, conv_col, rev_col)
-            rows.extend(got)
-            print(f"    (amazon {report_type}: {len(got)} rows)")
-        except Exception as e:  # noqa: BLE001 — one product must not kill the others
-            failures.append(f"{report_type}: {e}")
-            print(f"    (amazon {report_type} FAILED: {str(e)[:120]})")
+    for lo, hi in chunks(start_date, end_date):
+        for ad_product, report_type, conv_col, rev_col in AD_PRODUCTS:
+            try:
+                got = _pull_report(host, headers, lo, hi,
+                                   ad_product, report_type, conv_col, rev_col)
+                rows.extend(got)
+                print(f"    (amazon {report_type} {lo}..{hi}: {len(got)} rows)")
+            except Exception as e:  # noqa: BLE001 — one product must not kill the others
+                failures.append(f"{report_type} {lo}..{hi}: {e}")
+                print(f"    (amazon {report_type} {lo}..{hi} FAILED: {str(e)[:120]})")
     if failures and not rows:
         raise RuntimeError("; ".join(failures)[:400])
     return rows

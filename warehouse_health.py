@@ -252,6 +252,13 @@ DEFAULT_STATUS_PLATFORMS: dict[str, int] = {
     "google_structure": STALE_RUN_DAYS,
     "meta_ads_detail": STALE_RUN_DAYS,
     "amazon_ads_detail": STALE_RUN_DAYS,
+    # amazon_ads_history_sync.py: Amazon keeps 90 days of change history; a
+    # stall longer than that loses it for good. The structure snapshot is
+    # current-state only: every missed night is a permanent gap.
+    "amazon_ads_history": STALE_RUN_DAYS,
+    "amazon_ads_structure": STALE_RUN_DAYS,
+    # search_term_class_views.py, nightly (no API: classifies search terms).
+    "search_term_class": STALE_RUN_DAYS,
     "amazon_inventory": STALE_RUN_DAYS,
     "amazon_awd": STALE_RUN_DAYS,
     "tiktok_fbt": STALE_RUN_DAYS,
@@ -333,6 +340,8 @@ DEFAULT_STATUS_PLATFORMS: dict[str, int] = {
     # item did not reach the bucket verified. A week plus a day of slack.
     "offsite_backup": 8,
     "amazon_sqp": 9,
+    # amc_runner.py, run weekly (Amazon Marketing Cloud).
+    "amc": 9,
     # The other weekly Amazon report feeds. A week plus slack, so a health
     # run that comes before this week's pull still reads last week's row.
     "ba_search_terms": 9,
@@ -357,6 +366,9 @@ _FRESHNESS_DEFAULTS: list[dict[str, Any]] = [
      "sql": "SELECT MAX(date) FROM ad_metrics WHERE platform='meta'"},
     {"name": "amazon_ads", "platform": "amazon", "max_age_days": 3,
      "sql": "SELECT MAX(date) FROM ad_metrics WHERE platform='amazon'"},
+    # event_date is the profile's time zone; the nightly window reaches 3 days back.
+    {"name": "amazon_ads_history", "platform": "amazon_ads_history", "max_age_days": 3,
+     "sql": "SELECT MAX(event_date) FROM amazon_ads_history_events"},
     # Order feeds assume a store that takes orders every day; raise these for
     # a low-volume store or a quiet day reads as an outage.
     {"name": "shopify_orders", "platform": "shopify", "max_age_days": 2,
@@ -438,6 +450,9 @@ DEFAULT_VOLUME_PLATFORMS = (
     "ga4", "amazon_inventory", "amazon_awd", "tiktok_fbt", "flexport",
     "purple_dot_waitlists", "gmc_performance", "gmc_status", "gmc_pricing",
     "gmc_bestsellers", "gmc_visibility",
+    # Amazon Ads: the structure snapshot always returns rows, and an account
+    # run by a bid tool logs new history events every day.
+    "amazon_ads_structure", "amazon_ads_history",
 )
 
 _SNAPSHOT_DEFAULTS: list[dict[str, Any]] = [
@@ -452,6 +467,11 @@ _SNAPSHOT_DEFAULTS: list[dict[str, Any]] = [
      "platform": "flexport"},
     {"name": "purple_dot_waitlists", "table": "purple_dot_waitlist_inventory",
      "platform": "purple_dot_waitlists"},
+    # Amazon Ads current-state snapshots (no backfill upstream).
+    {"name": "amazon_ads_structure", "table": "amazon_ads_campaigns_snapshot",
+     "platform": "amazon_ads_structure"},
+    {"name": "amazon_ads_bid_recs", "table": "amazon_ads_bid_recs_snapshot",
+     "platform": "amazon_ads_structure"},
 ]
 
 _SERIES_DEFAULTS: list[dict[str, Any]] = [
