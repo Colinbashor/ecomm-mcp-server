@@ -67,6 +67,9 @@ warehouse/
 amc_runner.py          Amazon Marketing Cloud: runs amc_queries/*.sql, loads amc_<query> tables
 server.py              MCP server (7 read-only tools + opt-in Sheets write set; stdio, or --http)
 *_mutate.py            WRITE-capable ad-account scripts (google, meta, amazon); dry-run unless --execute
+google_ads_audit.py, meta_ads_audit.py, ga4_tracking_audit.py
+                       READ-ONLY audit reports -> reports/<name>/<date>.md (gitignored)
+.claude/skills/        Claude Code skills for the three audits
 tiktok_promotions.py   WRITE-capable TikTok Shop fixed-price promotions; dry-run unless --apply
 feed_labels.py         custom-label logic shared by the next two (no I/O beyond SQLite)
 merchant_center_labels_export.py, gmc_promotions_sync.py, meta_catalog_labels_sync.py

@@ -306,6 +306,57 @@ and engager audiences are `retargeting`, PDP / video-viewer audiences are
 unrecognised included audience (e.g. a lookalike) or missing targeting is
 `unknown`, and a `META_FUNNEL_*_PATTERN` env override replaces the default.
 
+## Audit: `meta_ads_audit.py` (read-only)
+
+A read-only report on the ad account, also available as the `meta-ads-audit`
+skill (`.claude/skills/meta-ads-audit/SKILL.md`). GET requests only, and the
+warehouse opened with `db.connect_readonly()`; run it with an `ads_read` +
+`read_insights` token.
+
+```bash
+python meta_ads_audit.py            # stdout + reports/meta_audit/<date>.md
+python meta_ads_audit.py --no-api   # warehouse-only checks
+```
+
+What it checks:
+
+1. **URL parameters on every active ad**, grouped by template: malformed or
+   unknown `{{...}}` macros (Meta sends anything it doesn't recognise as
+   literal text), missing `utm_source` / `utm_medium` / `utm_campaign`, a
+   `utm_source` GA4 won't call social, a medium GA4 won't call paid, and any
+   extra parameters named in `META_REQUIRED_URL_PARAMS` (comma-separated,
+   optional, e.g. an attribution tool's ad-id parameter).
+2. **Hygiene**: active campaign / ad set / ad counts, active ads with $0 spend
+   in 7 days, ad-set learning status, top-5 campaign spend share.
+3. **Delivery and attribution**: campaigns still ACTIVE after their
+   `stop_time`; ad sets that include a custom audience with Advantage+
+   audience on; the 1-day view-through share of Meta's purchase value, with
+   ROAS on 7-day click only.
+4. **Triple Whale**, only when `tw_ads_daily` / `tw_attribution_daily` exist
+   (this repo doesn't create them): spend by day and month, and Meta-reported
+   revenue against Triple Whale's models.
+
+It always exits 0.
+
+**Traps.**
+
+- **GA4's Paid Social rule needs both halves**: the source on GA4's social
+  list *and* a medium matching `^(.*cp.*|ppc|retargeting|paid.*)$`. A
+  combined source such as `FBIG` sends all Meta traffic to Paid Other. A
+  custom GA4 channel group fixes past reports without editing ads.
+- **One unbalanced brace breaks the parameter for every click**: `{{ad.id}`
+  is sent as literal text.
+- **Advantage+ audience turns an included custom audience into a
+  suggestion**, so a "retargeting" ad set can spend mostly on new people.
+- **1-day view-through** credits anyone who saw an ad and bought within a day
+  without clicking. On retargeting and promo sets that is largely people who
+  would have bought anyway; compare 7-day-click ROAS before moving budget.
+- Only one purchase action type is read (`omni_purchase`, else `purchase`,
+  else the pixel type); summing them double-counts.
+
+**Tests:** `tests/test_meta_ads_audit.py` (template checks, reconciliation,
+view-through split, ended-but-active, Advantage+ audience detection).
+
 ## Standalone extra: write-capable `meta_ads_mutate.py`
 
 **Script:** `meta_ads_mutate.py` — the Meta counterpart to

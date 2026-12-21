@@ -73,6 +73,49 @@ The three landing-bucket tables share the same metric columns: `sessions`,
 | `ga_landing_bucket_meta` | `property_id, date, bucket, meta_class` | the named buckets only (**no** `Other / uncategorised` row) × `meta_paid` / `meta_organic` / `other` |
 | `ga_collection_meta` | `property_id, date, landing_page, meta_class` | every `/collections/…` landing page × `meta_paid` / `meta_organic` / `other` |
 
+## Tracking audit: `ga4_tracking_audit.py`
+
+A read-only check that GA4 measures purchases correctly, judged against
+Shopify (the ground truth for orders). Also available as the
+`ga4-tracking-audit` skill (`.claude/skills/ga4-tracking-audit/SKILL.md`).
+It opens the warehouse with `db.connect_readonly()`, reads the GA4 Data API
+(`GA4_PROPERTY_ID`, `GA4_CREDENTIALS_FILE`) and Shopify Admin GraphQL
+(`SHOPIFY_SHOP`), and writes only its own report.
+
+```bash
+python ga4_tracking_audit.py                           # last full month
+python ga4_tracking_audit.py --months 2025-01,2026-11  # transaction match for these months
+python ga4_tracking_audit.py --no-api                  # warehouse-only sections
+```
+
+1. **Monthly capture**: GA4 purchases ÷ Shopify online orders (`source` `web`
+   or `checkout_next`), from `--since` (default three years back).
+2. **Weekly capture**: the same by ISO week for `--weeks` (default 12), so a
+   broken tag shows within days.
+3. **Transaction match** (API): each GA4 `transactionId` joined to its Shopify
+   order by numeric id or order name; ids counted more than once; and, for a
+   `--sample` of orders, which Shopify money field (total, total minus tax,
+   subtotal, total minus shipping) GA4's value equals to the cent.
+4. **Channel and engagement drift**: channels whose sessions grew `--jump`×
+   (default 2) with no purchase lift, and engagement-rate drops of
+   `--engagement-drop` points (default 15).
+
+`--capture-low` / `--capture-high` set the healthy band (default 0.80–0.92:
+consent declines and ad blockers hide some buyers). `SHOPIFY_EXCLUDE_SOURCES`
+(optional, comma-separated) leaves order sources out of "online", e.g. orders
+migrated from an old platform with placeholder dates. It always exits 0.
+
+**Traps.**
+
+- **Count `checkout_next` as online.** Shopify's newer checkout tags orders
+  `checkout_next`, not `web`; counting only `web` makes capture look far
+  above 1.0 after the switch.
+- **The tag's value definition can change silently** (for example from the
+  order total to the subtotal). The value-definition table dates it; GA4
+  revenue before and after such a change is not comparable.
+- **Never correct GA4 numbers in the warehouse.** `ga_*` mirrors GA4; note
+  affected dates instead.
+
 ## Notes
 
 The new-vs-returning split (`ga_campaign_ntb`) is a rough "is this campaign
@@ -158,4 +201,6 @@ in production:
 
 ## Tests
 
-`tests/test_ga4_sync.py`
+`tests/test_ga4_sync.py`, `tests/test_ga4_tracking_audit.py` (capture flags,
+value-definition classification, duplicate counting, transaction-id
+matching, the online-order filter, drift detection)

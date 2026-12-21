@@ -13,6 +13,7 @@ current-state campaign/asset/conversion-action configuration.
 | `google_ads_detail_sync.py` | standalone | search terms, keywords + Quality Score, paid-vs-organic overlap, conversion-action attribution, device split, Shopping/PMax product demand, PMax search themes |
 | `google_ads_structure_sync.py` | standalone | current-state snapshots: campaigns, asset groups + assets, listing-group filters, conversion-action setup |
 | `google_ads_mutate.py` | standalone, **write-capable** | pause or remove a campaign, remove an ad group, change bidding strategy, a TARGET_ROAS campaign's target, or TIS bid ceiling, demote a conversion action to secondary, append a `final_url_suffix` (UTMs) to campaigns, restrict a Shopping campaign to one feed label, edit a Performance Max *or* standard Shopping listing-group filter tree, add/remove keywords, add/remove/flip `user_list` audience criteria on a campaign, edit an Audience's segment membership, end a Campaign Experiment, build a new search campaign from scratch (budget → campaign → ad group → keywords), clone a Performance Max campaign into a new paused one scoped to one custom-label segment, copy an RSA between ad groups, set campaign geo/language targeting, manage campaign-level negative keywords and shared negative-keyword/brand-exclusion sets, enable a campaign, set per-keyword final URLs, update a shared budget |
+| `google_ads_audit.py` | standalone, **read-only** | audit report: tracking templates and auto-tagging, which conversion actions count, reconciliation with GA4 and Shopify, budget/rank-limited campaigns, ad and product disapprovals, brand vs non-brand, trends, user access. Skill: `.claude/skills/google-ads-audit` |
 | `google_ads_pmax_images.py` | standalone, **write-capable** | list Performance Max asset groups with their image counts; upload local JPEG/PNG files as image assets and link them to an asset group (field chosen by aspect ratio, 20-image cap enforced); unlink images from a group. Built on `google_ads_mutate.py`'s client helpers |
 
 The structure connector in particular is aimed at "this campaign looks funded
@@ -318,6 +319,68 @@ python google_ads_pmax_images.py remove --asset-group-id 1000000000001 --asset 2
 - `tests/test_google_ads_pmax_images.py` covers classification, image-size
   parsing, skip rules, the combined cap and the dry-run defaults.
 
+## Audit: `google_ads_audit.py`
+
+A read-only report on the account, in five areas: tracking (auto-tagging,
+`{lpurl}` and ValueTrack placeholders in every tracking template, final URL
+suffix UTMs and the GA4 channel they'd produce, hard-coded `gclid`/`utm_` in
+ad URLs), conversion actions, reconciliation, structure and hygiene, and
+trends, plus account access. Findings come first, ranked CRITICAL → INFO, each
+with evidence, the fix and who makes it. Also available as the
+`google-ads-audit` skill (`.claude/skills/google-ads-audit/SKILL.md`).
+
+```bash
+python google_ads_audit.py              # stdout + reports/google_ads_audit/<date>.md
+python google_ads_audit.py --no-api     # warehouse-only checks
+```
+
+| Flag | Env default | Meaning |
+|---|---|---|
+| `--no-api` | | skip the Google Ads API; warehouse checks only |
+| `--out PATH` | | report path (default `reports/google_ads_audit/<date>.md`) |
+| `--brand-regex RE` | `AUDIT_BRAND_REGEX` | brand terms, case-insensitive. Empty: no brand vs non-brand split |
+| `--allowed-domains a.com,b.com` | `AUDIT_ALLOWED_DOMAINS` | email domains allowed Standard/Admin access. Empty: the outsider check is skipped |
+| `--campaign-prefix P` | `GOOGLE_ADS_CAMPAIGN_PREFIX` | your naming prefix; short-lived campaigns without it are flagged as possible takeover residue. Empty: every campaign that lived ≤ 2 days |
+| `--api-identity EMAIL` | | the Google user the API runs as; enables the check that it holds Read only or Standard, not Admin |
+| `--min-waste N` | | list zero-conversion search terms with at least $N of 30-day spend (default 25) |
+
+It always exits 0: it is a report, not a health check.
+
+**Read-only by construction.** The only service it calls is
+`GoogleAdsService.search_stream`, every query passes through `_gaql()`, which
+refuses anything but a GAQL `SELECT`, it never imports
+`google_ads_mutate.py`, and the warehouse is opened with
+`db.connect_readonly()`. The Google Ads API has one OAuth scope for reads and
+writes, so this guarantee is the code's, not the token's;
+`tests/test_google_ads_audit.py` pins it.
+
+**Warehouse inputs.** `ad_metrics` (core connector), `google_search_terms`,
+`google_conversion_actions_daily` and `google_shopping_products`
+(`google_ads_detail_sync.py`), `ga_metrics` ([ga4.md](ga4.md)) and Shopify
+`orders`. A missing table reads as empty and is listed in one INFO finding.
+If the warehouse also holds Triple Whale tables (`tw_ads_daily`,
+`tw_attribution_daily`, created by a sync this repo doesn't ship), spend is
+reconciled against them by day and month and campaign ROAS is compared per
+attribution model; without them those sections are left out.
+
+**Traps.**
+
+- **"Primary" is not "counted".** The Conversions column (and smart bidding)
+  uses `include_in_conversions_metric`. An action can be `primary_for_goal`
+  for a goal no campaign uses and count for nothing; the audit lists those
+  separately.
+- **Two counted purchase actions double-count every order**, and bidding
+  optimizes to the double count. Keep one purchase source primary.
+- **Impression share is a Search/Shopping auction metric.** PMax campaigns
+  are skipped in the budget/rank-lost checks.
+- **Google-reported revenue runs above GA4's Google channels** (data-driven
+  attribution, view-through, cross-device, consent modelling). The audit
+  flags a month only above 1.5×; don't set budgets from Google ROAS alone.
+- **Takeover residue.** A hijacked account often leaves conversion actions
+  with foreign-script names (sometimes counted) and campaigns that ran a day
+  or two. Both are flagged; removing the attacker's users and actions is a
+  manual job in the UI.
+
 ## Tables
 
 - `ad_metrics` (core, shared across platforms — see the main [README](../README.md#mcp-tools))
@@ -459,7 +522,9 @@ cross-table rollup:
 ## Tests
 
 `tests/test_google_ads_detail_sync.py`, `tests/test_google_ads_structure_sync.py`,
-`tests/test_google_ads_connector.py`, `tests/test_google_ads_mutate.py`, `tests/test_google_ads_pmax_images.py`
+`tests/test_google_ads_connector.py`, `tests/test_google_ads_mutate.py`, `tests/test_google_ads_pmax_images.py`,
+`tests/test_google_ads_audit.py` (audit checks, the optional settings, a
+warehouse without Triple Whale tables, and the read-only guarantees)
 
 `tests/test_google_ads_mutate.py` also pins that the subcommands writing a
 proto3 default (`set-conversion-action-secondary`,
